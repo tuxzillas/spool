@@ -154,7 +154,7 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .expect("in-memory database should connect");
-        sqlx::migrate!("./migrations")
+        sqlx::migrate!("crates/spool-sqlite/migrations")
             .run(&db)
             .await
             .expect("migrations should succeed");
