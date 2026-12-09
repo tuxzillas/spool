@@ -14,12 +14,16 @@ storage_path = "/home/path/to/your/storage"
 
 this should be sufficient for most deployments.
 
-for your .env file, all you need to put is the URL to your SQLite database.
+for your .env file, all you need to put is the URL to your SQLite or Postgres database.
 
 ```
 DATABASE_URL=sqlite://spool.db?mode=rwc
 ```
 
-(You can name it whatever you'd like, of course.)
+(or for Postgres)
 
-As of **right now** `spool` only supports `SQLite` as a supported database backend
+```
+DATABASE_URL=postgres://spool:spool@localhost:5432/spool
+```
+
+(You can name your database whatever you'd like.)
