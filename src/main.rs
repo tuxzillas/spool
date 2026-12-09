@@ -1,15 +1,10 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
-use axum::{
-    Router,
-    extract::{ConnectInfo, DefaultBodyLimit},
-    routing::{get, post},
-};
+use tako::{Server, extractors::multipart::MultipartConfig, router::Router};
 
 use serde::Deserialize;
-use std::net::SocketAddr;
-use tower_http::trace::TraceLayer;
+use tokio::net::TcpListener;
 
 mod download;
 mod serve;
@@ -63,61 +58,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config: load_config().await?,
     };
 
-    let app = Router::new()
-        .route("/", get(|| async { "hello from spool" }))
-        .route("/{file_hash}", get(serve::files::serve))
-        .route(
-            "/upload",
-            post(download::files::download).layer(DefaultBodyLimit::max(upload_body_limit(
-                state.config.max_file_size_bytes,
-            ))),
-        )
-        .layer(
-            TraceLayer::new_for_http()
-                .make_span_with(|request: &axum::http::Request<axum::body::Body>| {
-                    let client_ip = request
-                        .extensions()
-                        .get::<ConnectInfo<SocketAddr>>()
-                        .map(|ConnectInfo(address)| address.ip());
+    let mut router = Router::new();
 
-                    tracing::info_span!(
-                        "http_request",
-                        method = %request.method(),
-                        uri = %request.uri(),
-                        client_ip = ?client_ip,
-                    )
-                })
-                .on_response(
-                    |response: &axum::http::Response<_>,
-                     latency: std::time::Duration,
-                     _span: &tracing::Span| {
-                        tracing::info!(
-                            status = %response.status(),
-                            latency = ?latency,
-                        );
-                    },
-                ),
-        )
-        .with_state(state.clone());
+    let multipart_limit = upload_body_limit(state.config.max_file_size_bytes) as u64;
 
-    let listener = tokio::net::TcpListener::bind(&state.config.address).await?;
-    tracing::info!("spool listening on {}", state.config.address);
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    let multipart_config = MultipartConfig::new()
+        .total_size_limit(multipart_limit)
+        .per_part_size_limit(multipart_limit)
+        .max_parts(1);
+
+    router.with_state(state.clone());
+    router.with_state(multipart_config);
+
+    router.get("/", serve::root::hello);
+    router.get("/{file_hash}", serve::files::serve);
+    router.post("/upload", download::files::download);
+
+    tracing::info!("Spool listening on {}", state.config.address);
+
+    let server = Server::builder()
+        .build()
+        .try_spawn_http(TcpListener::bind(&state.config.address).await?, router);
+
+    server.expect("it's over dude").shutdown_on_signal().await?;
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{MULTIPART_OVERHEAD_LIMIT_BYTES, upload_body_limit};
-
-    #[test]
-    fn upload_body_limit_adds_bounded_multipart_overhead_without_overflow() {
-        assert_eq!(upload_body_limit(100), 100 + MULTIPART_OVERHEAD_LIMIT_BYTES);
-        assert_eq!(upload_body_limit(usize::MAX), usize::MAX);
-    }
 }

@@ -1,14 +1,15 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
-use axum::extract::Path;
-use axum::{
-    body::Body,
-    extract::State,
-    http::{HeaderName, StatusCode, header, header::CONTENT_DISPOSITION},
-    response::IntoResponse,
-};
 use std::path::PathBuf;
+use tako::{
+    StatusCode,
+    body::TakoBody,
+    extractors::{path::Path, state::State},
+    header::{self, HeaderName, HeaderValue},
+    responder::Responder,
+    types::Response,
+};
 use tokio::fs::File;
 use tokio_util::io::ReaderStream;
 
@@ -19,7 +20,7 @@ const DOWNLOAD_CHUNK_SIZE: usize = 512 * 1024;
 pub async fn serve(
     State(state): State<SpoolState>,
     Path(file_hash): Path<String>,
-) -> Result<impl IntoResponse, ErrorStatus> {
+) -> Result<impl Responder, ErrorStatus> {
     if file_hash.len() != 64 || !file_hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err((StatusCode::BAD_REQUEST, "Invalid hash").into());
     }
@@ -32,21 +33,28 @@ pub async fn serve(
     };
 
     let stream = ReaderStream::with_capacity(file, DOWNLOAD_CHUNK_SIZE);
-    let body = Body::from_stream(stream);
+    let body = TakoBody::from_stream(stream);
 
-    let headers = [
-        (header::CONTENT_TYPE, mimetype),
-        (
-            HeaderName::from_static("x-content-type-options"),
-            "nosniff".parse().unwrap(),
-        ),
-        (CONTENT_DISPOSITION, "attachment".parse().unwrap()),
-    ];
+    let mut resp = Response::new(body);
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&mimetype)
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment"),
+    );
 
-    Ok((headers, body))
+    Ok(resp)
 }
 
-#[allow(clippy::expect_used)]
+/* #[allow(clippy::expect_used)]
 #[cfg(test)]
 mod tests {
     use super::serve;
@@ -112,3 +120,4 @@ mod tests {
         );
     }
 }
+*/

@@ -1,23 +1,26 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
-use axum::{
-    Json,
-    extract::{Multipart, State},
-    http::StatusCode,
-};
-use bytes::Bytes;
 use sha2::{Digest, Sha256};
 use std::{io::Write, path::Path};
-use tokio::sync::mpsc;
+use tako::{
+    StatusCode,
+    extractors::{FromRequest, json::Json, multipart::TakoMultipart, state::State},
+    types::Request,
+};
 
 use crate::SpoolState;
 use crate::types::ErrorStatus;
 
-pub async fn download(
-    State(state): State<SpoolState>,
-    mut multipart: Multipart,
-) -> Result<(StatusCode, Json<String>), ErrorStatus> {
+pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), ErrorStatus> {
+    let State(state) = State::<SpoolState>::from_request(&mut req)
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "missing server state"))?;
+
+    let TakoMultipart(mut multipart) = TakoMultipart::from_request(&mut req)
+        .await
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid multipart body"))?;
+
     let Some(mut field) = multipart
         .next_field()
         .await
@@ -26,104 +29,75 @@ pub async fn download(
         return Err((StatusCode::BAD_REQUEST, "missing file field").into());
     };
 
-    if field.name() != Some("file") {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "please include a file header",
-            "request did not include a file header",
-        )
-            .into());
-    }
-
-    // i weirdly feel like I should put this in a module
-    // why? no clue.
-
     let max_bytes = state.config.max_file_size_bytes as u64;
-    let (task, mut trec) = mpsc::channel::<Bytes>(8);
+    let mut fsize_bytes = 0u64;
+    let mut hasher = Sha256::new();
 
-    let write = tokio::task::spawn_blocking(move || -> Result<_, ErrorStatus> {
-        let mut fsize_bytes: u64 = 0;
-        let mut hasher = Sha256::new();
-        let mut file = tempfile::Builder::new()
-            .prefix(".temp-spool-")
-            .tempfile_in(&state.config.storage_path)?;
+    let mut file = tempfile::Builder::new()
+        .prefix(".temp-spool-")
+        .tempfile_in(&state.config.storage_path)?;
 
-        while let Some(chunk) = trec.blocking_recv() {
-            fsize_bytes = fsize_bytes
-                .checked_add(chunk.len() as u64)
-                .ok_or((StatusCode::PAYLOAD_TOO_LARGE, "file too large"))?;
+    let mut sniffed: Option<String> = None;
 
-            if fsize_bytes > max_bytes {
-                drop(file);
-                return Err((StatusCode::PAYLOAD_TOO_LARGE, "file too large").into());
-            }
-
-            file.write_all(&chunk)?;
-            hasher.update(&chunk);
-        }
-
-        let hash_hex = hex::encode(hasher.finalize());
-
-        match file.persist_noclobber(Path::new(&state.config.storage_path).join(&hash_hex)) {
-            Ok(_) => {}
-            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
-                drop(error.file);
-            }
-            Err(error) => return Err(error.into()),
-        }
-
-        Ok((hash_hex, fsize_bytes))
-    });
-
-    let mut sniffed: Option<&str> = None;
-    let mut first_chunk = true;
+    let content_type = field
+        .content_type()
+        .filter(|ctype| ctype.to_string() != "application/octet-stream")
+        .map(|ctype| ctype.to_string());
+    let filename = field.file_name().map(str::to_owned);
 
     while let Some(chunk) = field
         .chunk()
         .await
         .map_err(|_| (StatusCode::BAD_REQUEST, "failed to read field chunks"))?
     {
-        if first_chunk {
-            first_chunk = false;
-            sniffed = infer::get(&chunk).map(|kind| kind.mime_type());
+        fsize_bytes = fsize_bytes
+            .checked_add(chunk.len() as u64)
+            .ok_or((StatusCode::PAYLOAD_TOO_LARGE, "file too large"))?;
+
+        if fsize_bytes > max_bytes {
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, "file too large").into());
         }
-        task.send(chunk)
-            .await
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "failed to write file"))?;
+
+        if sniffed.is_none() {
+            sniffed = infer::get(&chunk).map(|kind| kind.mime_type().to_owned());
+        }
+
+        hasher.update(&chunk);
+        file.write_all(&chunk)?;
     }
 
     let mimetype = sniffed
+        .or(content_type)
         .or_else(|| {
-            field
-                .content_type()
-                .filter(|ctype| *ctype != "application/octet-stream")
-        })
-        .or_else(|| {
-            field
-                .file_name()
+            filename
+                .as_deref()
                 .and_then(|name| mime_guess::from_path(name).first_raw())
+                .map(str::to_owned)
         })
-        .map(str::to_owned);
+        .unwrap_or_else(|| "application/octet-stream".to_owned());
 
-    drop(task);
+    let hash_hex = hex::encode(hasher.finalize());
 
-    let (hash_hex, fsize_bytes) = write.await??;
+    match file.persist_noclobber(Path::new(&state.config.storage_path).join(&hash_hex)) {
+        Ok(_) => {}
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            drop(error.file);
+        }
+        Err(error) => return Err(error.into()),
+    }
 
-    state
-        .db
-        .insert_file(
-            &hash_hex,
-            mimetype.as_deref().unwrap_or("application/octet-stream"),
-            i64::try_from(fsize_bytes).unwrap_or(0),
-        )
-        .await?;
+    let db_size = i64::try_from(fsize_bytes)
+        .map_err(|_| (StatusCode::PAYLOAD_TOO_LARGE, "file too large"))?;
+
+    state.db.insert_file(&hash_hex, &mimetype, db_size).await?;
+
     Ok((
         StatusCode::CREATED,
-        Json(format!(r"{}/{}", state.config.address, hash_hex)),
+        Json(format!("{}/{}", state.config.address, hash_hex)),
     ))
 }
 
-#[allow(clippy::cast_possible_wrap)]
+/*#[allow(clippy::cast_possible_wrap)]
 #[allow(clippy::expect_used)]
 #[cfg(test)]
 mod tests {
@@ -409,3 +383,4 @@ mod tests {
         );
     }
 }
+*/

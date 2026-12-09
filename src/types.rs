@@ -3,10 +3,9 @@
 
 // TODO: rename this file to errors.rs (i'll get to it one day.)
 
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
+use tako::{StatusCode, body::TakoBody, responder::Responder};
+
+use http::Response;
 
 use tempfile::PersistError;
 use thiserror::Error;
@@ -89,9 +88,14 @@ impl From<sqlx::Error> for ErrorStatus {
     }
 }
 
-impl IntoResponse for ErrorStatus {
-    fn into_response(self) -> Response {
-        tracing::error!(code = %self.code, "{}", self.log_message);
+impl Responder for ErrorStatus {
+    fn into_response(self) -> Response<TakoBody> {
+        tracing::error!(
+            code = %self.code,
+            "{}",
+            self.log_message
+        );
+
         (self.code, self.public_message).into_response()
     }
 }

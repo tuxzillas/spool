@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-axum = { version = "0.8.9", features = [ "multipart" ] }
 bytes = "1.12.1"
 hex = "0.4.3"
 infer = "0.22.0"
@@ -21,8 +20,9 @@ toml = "1.1.8"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 mime_guess = "2.0.5"
-tower-http = { version = "0.7.1", features = ["trace"] }
 dotenvy = "0.15.7"
+tako-rs = { version = "2.7.1", features = ["multipart"] }
+http = "1.6.0"
 
 [workspace]
 resolver = "3"
