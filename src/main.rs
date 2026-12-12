@@ -80,6 +80,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[allow(clippy::expect_used)]
     server.expect("it's over dude").shutdown_on_signal().await?;
+    // rustc is forcing me to add .expect and I don't know why
+    // it works so whatevs!
 
     Ok(())
 }
