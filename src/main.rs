@@ -1,10 +1,9 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
-use tako::{Server, extractors::multipart::MultipartConfig, router::Router};
+use tako::{CompioServer, extractors::multipart::MultipartConfig, router::Router};
 
 use serde::Deserialize;
-use tokio::net::TcpListener;
 
 mod download;
 mod serve;
@@ -17,6 +16,7 @@ pub struct SpoolState {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub address: String,
     pub max_file_size_bytes: usize,
@@ -32,13 +32,12 @@ fn upload_body_limit(max_file_size_bytes: usize) -> usize {
 }
 
 async fn load_config() -> Result<Config, Box<dyn std::error::Error>> {
-    let path = "spool.toml";
-    let contents = tokio::fs::read_to_string(path).await?;
-    let config: Config = toml::from_str(&contents)?;
-    Ok(config)
+    let bytes = compio::fs::read("spool.toml").await?;
+    let text = std::str::from_utf8(&bytes)?;
+    Ok(toml::from_str(text)?)
 }
 
-#[tokio::main]
+#[compio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
@@ -50,8 +49,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("DATABASE_URL").map_err(|error| sqlx::Error::Configuration(error.into()))?;
 
     let db = spool_core::connect_db(&database_url).await?;
-
-    // sqlx::migrate!("./migrations").run(&db).await?;
 
     let state = SpoolState {
         db,
@@ -76,10 +73,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("Spool listening on {}", state.config.address);
 
-    let server = Server::builder()
-        .build()
-        .try_spawn_http(TcpListener::bind(&state.config.address).await?, router);
+    let server = CompioServer::builder().build().try_spawn_http(
+        compio::net::TcpListener::bind(&state.config.address).await?,
+        router,
+    );
 
+    #[allow(clippy::expect_used)]
     server.expect("it's over dude").shutdown_on_signal().await?;
 
     Ok(())

@@ -33,6 +33,8 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
     let mut fsize_bytes = 0u64;
     let mut hasher = Sha256::new();
 
+    // this will be replaced with a hand rolled tempfile (some day)
+
     let mut file = tempfile::Builder::new()
         .prefix(".temp-spool-")
         .tempfile_in(&state.config.storage_path)?;
@@ -42,7 +44,7 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
     let content_type = field
         .content_type()
         .filter(|ctype| ctype.to_string() != "application/octet-stream")
-        .map(|ctype| ctype.to_string());
+        .map(ToString::to_string);
     let filename = field.file_name().map(str::to_owned);
 
     while let Some(chunk) = field

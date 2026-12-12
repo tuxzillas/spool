@@ -4,18 +4,12 @@
 use std::path::PathBuf;
 use tako::{
     StatusCode,
-    body::TakoBody,
     extractors::{path::Path, state::State},
-    header::{self, HeaderName, HeaderValue},
+    file_stream::FileStream,
     responder::Responder,
-    types::Response,
 };
-use tokio::fs::File;
-use tokio_util::io::ReaderStream;
 
 use crate::{SpoolState, types::ErrorStatus};
-
-const DOWNLOAD_CHUNK_SIZE: usize = 512 * 1024;
 
 pub async fn serve(
     State(state): State<SpoolState>,
@@ -24,32 +18,14 @@ pub async fn serve(
     if file_hash.len() != 64 || !file_hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err((StatusCode::BAD_REQUEST, "Invalid hash").into());
     }
-    let Ok(file) = File::open(PathBuf::from(&state.config.storage_path).join(&file_hash)).await
-    else {
-        return Err((StatusCode::NOT_FOUND, "File not found").into());
-    };
     let Some(mimetype) = state.db.get_file_metadata(&file_hash).await? else {
         return Err((StatusCode::NOT_FOUND, "File not found").into());
     };
 
-    let stream = ReaderStream::with_capacity(file, DOWNLOAD_CHUNK_SIZE);
-    let body = TakoBody::from_stream(stream);
-
-    let mut resp = Response::new(body);
-    let headers = resp.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(&mimetype)
-            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
-    );
-    headers.insert(
-        HeaderName::from_static("x-content-type-options"),
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_static("attachment"),
-    );
+    let mut resp =
+        FileStream::from_path(PathBuf::from(&state.config.storage_path).join(&file_hash)).await?;
+    resp.content_type = Some(mimetype);
+    resp.file_name = None;
 
     Ok(resp)
 }
