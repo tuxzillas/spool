@@ -29,7 +29,7 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
         return Err((StatusCode::BAD_REQUEST, "missing file field").into());
     };
 
-    let max_bytes = state.config.max_file_size_bytes as u64;
+    let max_bytes = state.config.server.max_file_size_bytes as u64;
     let mut fsize_bytes = 0u64;
     let mut hasher = Sha256::new();
 
@@ -37,7 +37,7 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
 
     let mut file = tempfile::Builder::new()
         .prefix(".temp-spool-")
-        .tempfile_in(&state.config.storage_path)?;
+        .tempfile_in(&state.config.server.storage_path)?;
 
     let mut sniffed: Option<String> = None;
 
@@ -80,7 +80,7 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
 
     let hash_hex = hex::encode(hasher.finalize());
 
-    match file.persist_noclobber(Path::new(&state.config.storage_path).join(&hash_hex)) {
+    match file.persist_noclobber(Path::new(&state.config.server.storage_path).join(&hash_hex)) {
         Ok(_) => {}
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
             drop(error.file);
@@ -95,7 +95,7 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
 
     Ok((
         StatusCode::CREATED,
-        Json(format!("{}/{}", state.config.address, hash_hex)),
+        Json(format!("{}/{}", state.config.server.address, hash_hex)),
     ))
 }
 

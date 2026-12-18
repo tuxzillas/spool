@@ -23,7 +23,8 @@ pub async fn serve(
     };
 
     let mut resp =
-        FileStream::from_path(PathBuf::from(&state.config.storage_path).join(&file_hash)).await?;
+        FileStream::from_path(PathBuf::from(&state.config.server.storage_path).join(&file_hash))
+            .await?;
     resp.content_type = Some(mimetype);
     resp.file_name = None;
 
