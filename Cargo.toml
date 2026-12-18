@@ -29,7 +29,8 @@ resolver = "3"
 members = [
   "crates/spool-core",
   "crates/spool-postgres",
-  "crates/spool-sqlite"]
+  "crates/spool-sqlite",
+  "crates/complite",]
 
 [profile.release]
 lto = true

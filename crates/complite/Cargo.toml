@@ -1,0 +1,16 @@
+[package]
+name = "compio-sqlite"
+version = "0.1.0"
+edition = "2021"
+description = "Async SQLite driver for the compio runtime backed by a configurable reader thread pool and a dedicated writer thread."
+license = "MIT"
+
+[lib]
+name = "complite"
+path = "src/lib.rs"
+
+[dependencies]
+async-channel = "2"
+compio = { version = "0.19.2", features = ["runtime", "macros"] }
+futures-channel = "0.3"
+rusqlite = { version = "0.38", features = ["bundled"] }
