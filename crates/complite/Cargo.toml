@@ -1,5 +1,5 @@
 [package]
-name = "compio-sqlite"
+name = "complite"
 version = "0.1.0"
 edition = "2021"
 description = "Async SQLite driver for the compio runtime backed by a configurable reader thread pool and a dedicated writer thread."
