@@ -40,5 +40,30 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-/// Convenience `Result` alias for `compio-sqlite`.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Extension trait or helper for converting `rusqlite::Error` `QueryReturnedNoRows` into `Ok(None)`.
+pub trait OptionalExt<T> {
+    /// Converts `QueryReturnedNoRows` to `None`, and passes other errors through.
+    fn optional(self) -> Result<Option<T>>;
+}
+
+impl<T> OptionalExt<T> for std::result::Result<T, rusqlite::Error> {
+    fn optional(self) -> Result<Option<T>> {
+        match self {
+            Ok(v) => Ok(Some(v)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(err) => Err(Error::Sqlite(err)),
+        }
+    }
+}
+
+impl<T> OptionalExt<T> for Result<T> {
+    fn optional(self) -> Result<Option<T>> {
+        match self {
+            Ok(v) => Ok(Some(v)),
+            Err(Error::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+}

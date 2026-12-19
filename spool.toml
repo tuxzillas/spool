@@ -3,7 +3,7 @@ address = "0.0.0.0:3000"
 max_file_size_bytes = 2147483648
 storage_path = "/home/tuxzilla/Projects/spool-storage/"
 
-[database.sqlite]
+[database]
 reader_threads = 4
 busy_timeout_millis = 5000
 synchronous = "normal"

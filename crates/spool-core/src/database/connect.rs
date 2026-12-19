@@ -1,36 +1,39 @@
-use std::{error::Error, str::FromStr, time::Duration};
+use std::error::Error;
 
-use sqlx::{
-    PgPool, SqlitePool,
-    postgres::PgPoolOptions,
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-};
+use complite::{Database as CompliteDatabase, DatabaseConfig};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 
 #[derive(Clone)]
 pub enum Database {
-    Sqlite(SqlitePool),
+    Sqlite(CompliteDatabase),
     Postgres(PgPool),
 }
 
-pub async fn connect_db(database_url: &str) -> Result<Database, Box<dyn Error>> {
+pub async fn connect_db(
+    database_url: &str,
+    config: &DatabaseConfig,
+) -> Result<Database, Box<dyn Error>> {
     if database_url.starts_with("postgres://") || database_url.starts_with("postgresql://") {
         Ok(Database::Postgres(connect_postgres(database_url).await?))
     } else if database_url.starts_with("sqlite://") {
-        Ok(Database::Sqlite(connect_sqlite(database_url).await?))
+        let path = database_url
+            .strip_prefix("sqlite://")
+            .unwrap_or(database_url);
+        // Remove query parameters if present (e.g. ?mode=rwc)
+        let path = path.split('?').next().unwrap_or(path);
+        let path = if path.is_empty() { ":memory:" } else { path };
+        Ok(Database::Sqlite(connect_sqlite(path, config).await?))
     } else {
         Err("Unsupported DATABASE_URL".into())
     }
 }
 
-async fn connect_sqlite(database_url: &str) -> Result<SqlitePool, sqlx::Error> {
-    let options = SqliteConnectOptions::from_str(database_url)?
-        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-        .busy_timeout(Duration::from_secs(30));
-
-    SqlitePoolOptions::new()
-        .max_connections(10)
-        .connect_with(options)
-        .await
+async fn connect_sqlite(
+    path: &str,
+    config: &DatabaseConfig,
+) -> Result<CompliteDatabase, Box<dyn Error>> {
+    let db = CompliteDatabase::connect(path, config.clone()).await?;
+    Ok(db)
 }
 
 async fn connect_postgres(database_url: &str) -> Result<PgPool, sqlx::Error> {

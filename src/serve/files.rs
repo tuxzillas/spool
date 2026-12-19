@@ -15,13 +15,15 @@ pub async fn serve(
     State(state): State<SpoolState>,
     Path(file_hash): Path<String>,
 ) -> Result<impl Responder, ErrorStatus> {
+    tracing::debug!("Request handler reached");
     if file_hash.len() != 64 || !file_hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err((StatusCode::BAD_REQUEST, "Invalid hash").into());
     }
+    tracing::debug!(hash = %file_hash, "Looking up file metadata");
     let Some(mimetype) = state.db.get_file_metadata(&file_hash).await? else {
         return Err((StatusCode::NOT_FOUND, "File not found").into());
     };
-
+    tracing::debug!(?mimetype, "Metadata lookup completed");
     let mut resp =
         FileStream::from_path(PathBuf::from(&state.config.server.storage_path).join(&file_hash))
             .await?;

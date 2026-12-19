@@ -10,13 +10,13 @@ infer = "0.22.0"
 sha2 = "0.11.0"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "macros", "migrate"] }
 spool-sqlite = { path = "crates/spool-sqlite" }
 spool-core = { path = "crates/spool-core" }
+complite = { path = "crates/complite" }
 serde = "1.0.229"
 toml = "1.1.8"
 tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 mime_guess = "2.0.5"
 dotenvy = "0.15.7"
 tako-rs = { version = "2.7.1", features = ["multipart", "compio", "file-stream"] }

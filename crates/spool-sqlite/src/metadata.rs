@@ -1,59 +1,60 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
-use sqlx::SqlitePool;
-use sqlx::{FromRow, query_as};
+use complite::{Database, OptionalExt};
 
-#[derive(Debug, FromRow)]
-struct FileMetadata {
-    mimetype: String,
-}
-
-pub async fn get_file_metadata(db: &SqlitePool, hash: &str) -> Result<Option<String>, sqlx::Error> {
-    let result = query_as!(
-        FileMetadata,
-        r"
+pub async fn get_file_metadata(
+    db: &Database,
+    hash: &str,
+) -> Result<Option<String>, complite::Error> {
+    let result: Option<String> = db
+        .query_row(
+            r"
         SELECT mimetype
         FROM files
-        WHERE hash_filename = ?
+        WHERE hash_filename = ?1
         ",
-        hash
-    )
-    .fetch_optional(db)
-    .await?;
+            (hash.to_string(),),
+            |row| row.get(0),
+        )
+        .await
+        .optional()?;
 
-    Ok(result.map(|meta| meta.mimetype))
+    Ok(result)
 }
 
 #[allow(clippy::expect_used)]
 #[cfg(test)]
 mod tests {
     use super::get_file_metadata;
-    use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
+    use complite::Database;
 
-    async fn test_db() -> SqlitePool {
-        let db = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
+    async fn test_db() -> Database {
+        let db = Database::connect(":memory:", complite::DatabaseConfig::default())
             .await
             .expect("in-memory database should connect");
-        sqlx::migrate!("./migrations")
-            .run(&db)
-            .await
-            .expect("migrations should succeed");
+        db.execute_batch(
+            r"
+            CREATE TABLE files (
+                hash_filename TEXT PRIMARY KEY,
+                mimetype TEXT NOT NULL,
+                file_size_bytes BIGINT NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            ",
+        )
+        .await
+        .expect("migrations should succeed");
         db
     }
 
-    #[tokio::test]
+    #[compio::test]
     async fn returns_mimetype_for_known_hash() {
         let db = test_db().await;
-        sqlx::query(
-            "INSERT INTO files (hash_filename, mimetype, file_size_bytes) VALUES (?, ?, ?)",
+        db.execute(
+            "INSERT INTO files (hash_filename, mimetype, file_size_bytes) VALUES (?1, ?2, ?3)",
+            ("abc123".to_string(), "image/png".to_string(), 42_i64),
         )
-        .bind("abc123")
-        .bind("image/png")
-        .bind(42_i64)
-        .execute(&db)
         .await
         .expect("file fixture should insert");
 
@@ -64,7 +65,7 @@ mod tests {
         assert_eq!(mimetype.as_deref(), Some("image/png"));
     }
 
-    #[tokio::test]
+    #[compio::test]
     async fn returns_none_for_unknown_hash() {
         let db = test_db().await;
 

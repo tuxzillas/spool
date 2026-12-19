@@ -13,6 +13,6 @@ mod error;
 mod pool;
 
 pub use config::DatabaseConfig;
-pub use error::{Error, Result};
+pub use error::{Error, OptionalExt, Result};
 pub use pool::Database;
 pub use rusqlite;

@@ -1,7 +1,8 @@
 use crate::Database;
-use sqlx::{PgPool, SqlitePool};
+use complite::Database as CompliteDatabase;
+use sqlx::PgPool;
 
-impl TryFrom<Database> for SqlitePool {
+impl TryFrom<Database> for CompliteDatabase {
     type Error = Database;
 
     fn try_from(database: Database) -> Result<Self, Self::Error> {

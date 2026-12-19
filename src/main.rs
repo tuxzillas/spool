@@ -19,7 +19,9 @@ fn upload_body_limit(max_file_size_bytes: u64) -> u64 {
 
 #[compio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt::init();
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
 
     tracing::info!("Starting spool server...");
 
@@ -28,11 +30,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_url =
         std::env::var("DATABASE_URL").map_err(|error| sqlx::Error::Configuration(error.into()))?;
 
-    let db = spool::connect_db(&database_url).await?;
+    let config = load_config().await?;
+
+    let db = spool::connect_db(&database_url, &config.database).await?;
 
     let state = SpoolState {
         db,
-        config: load_config().await?,
+        config: config.clone(),
     };
 
     let mut router = Router::new();

@@ -1,11 +1,13 @@
 use crate::error::{Error, Result};
 
+use serde::Deserialize;
+
 const DEFAULT_READER_THREADS: u32 = 4;
 const DEFAULT_BUSY_TIMEOUT_MILLIS: u64 = 5_000;
 const DEFAULT_SYNCHRONOUS: &str = "NORMAL";
 
 /// Configuration used when connecting to a SQLite [`Database`](crate::Database).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 pub struct DatabaseConfig {
     /// Number of dedicated reader threads to spawn.
     ///

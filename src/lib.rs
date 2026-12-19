@@ -5,6 +5,7 @@ pub use spool_core;
 pub use spool_core::connect_db;
 
 use compio::fs::DirBuilder;
+use complite::DatabaseConfig;
 use serde::Deserialize;
 use std::path::{Component, Path, PathBuf};
 
@@ -31,14 +32,6 @@ pub struct ServerConfig {
     pub address: String,
     pub max_file_size_bytes: u64,
     pub storage_path: PathBuf,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DatabaseConfig {
-    reader_threads: Option<u32>,
-    busy_timeout_millis: Option<u64>,
-    synchronous: Option<String>,
 }
 
 pub fn upload_body_limit(max_file_size_bytes: u64) -> u64 {
