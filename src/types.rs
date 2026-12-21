@@ -68,8 +68,8 @@ impl From<(StatusCode, &'static str, &'static str)> for ErrorStatus {
     }
 }
 
-impl From<sqlx::Error> for ErrorStatus {
-    fn from(err: sqlx::Error) -> Self {
+impl From<complite::Error> for ErrorStatus {
+    fn from(err: complite::Error) -> Self {
         Self {
             code: StatusCode::INTERNAL_SERVER_ERROR,
             public_message: "internal server error".to_string(),

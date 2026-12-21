@@ -27,8 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     load_env()?;
 
-    let database_url =
-        std::env::var("DATABASE_URL").map_err(|error| sqlx::Error::Configuration(error.into()))?;
+    let database_url = std::env::var("DATABASE_URL")?;
 
     let config = load_config().await?;
 

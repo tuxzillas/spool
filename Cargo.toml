@@ -28,7 +28,6 @@ anyhow = "1.0"
 resolver = "3"
 members = [
   "crates/spool-core",
-  "crates/spool-postgres",
   "crates/spool-sqlite",
   "crates/complite",]
 
