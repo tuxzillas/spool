@@ -354,3 +354,36 @@ async fn keeps_working_after_a_query_panics() {
 
     db.close().await.expect("close");
 }
+
+#[compio::test]
+async fn skips_reads_nobody_is_waiting_for() {
+    let db = Database::connect(":memory:", DatabaseConfig::new().with_reader_threads(1))
+        .await
+        .expect("connect");
+    static RAN: AtomicU64 = AtomicU64::new(0);
+
+    // keep the only reader busy so the next read has to queue
+    let busy = compio::runtime::spawn({
+        let db = db.clone();
+        async move {
+            db.read(|_| {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok(())
+            })
+            .await
+        }
+    });
+    compio::time::sleep(Duration::from_millis(50)).await;
+    let queued = db.read(|_| {
+        RAN.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    assert!(compio::time::timeout(Duration::from_millis(20), queued)
+        .await
+        .is_err());
+
+    busy.await.unwrap().expect("busy read");
+    db.read(|_| Ok(())).await.expect("next read");
+    assert_eq!(RAN.load(Ordering::Relaxed), 0);
+    db.close().await.expect("close");
+}

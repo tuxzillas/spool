@@ -197,6 +197,10 @@ impl Database {
     {
         let (resp_tx, resp_rx) = oneshot::channel();
         let job: ReadJob = Box::new(move |conn: &Connection| {
+            // caller is gone, skip the work
+            if resp_tx.is_canceled() {
+                return;
+            }
             let result = f(conn).map_err(Error::Sqlite);
             let _ = resp_tx.send(result);
         });
