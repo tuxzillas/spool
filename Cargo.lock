@@ -2202,10 +2202,12 @@ dependencies = [
 name = "spool-core"
 version = "0.1.0"
 dependencies = [
+ "compio",
  "complite",
  "spool-postgres",
  "spool-sqlite",
  "sqlx",
+ "tempfile",
 ]
 
 [[package]]
