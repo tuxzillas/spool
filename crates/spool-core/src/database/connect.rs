@@ -37,8 +37,10 @@ async fn connect_sqlite(
     Ok(db)
 }
 
-async fn connect_postgres(database_url: &str) -> Result<PgPool, sqlx::Error> {
-    PgPoolOptions::new().connect(database_url).await
+async fn connect_postgres(database_url: &str) -> Result<PgPool, Box<dyn Error>> {
+    let db = PgPoolOptions::new().connect(database_url).await?;
+    spool_postgres::migrate(&db).await?;
+    Ok(db)
 }
 
 #[allow(clippy::expect_used)]
@@ -68,6 +70,24 @@ mod tests {
             .expect("existing database should reconnect");
         let mimetype = db
             .get_file_metadata("abc123")
+            .await
+            .expect("metadata query should succeed");
+        assert_eq!(mimetype.as_deref(), Some("text/plain"));
+    }
+
+    #[compio::test]
+    async fn postgres_works_on_compio() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let db = connect_db(&url, &DatabaseConfig::default())
+            .await
+            .expect("test database should connect");
+        db.insert_file("compio-postgres", "text/plain", 12)
+            .await
+            .expect("tables should exist");
+        let mimetype = db
+            .get_file_metadata("compio-postgres")
             .await
             .expect("metadata query should succeed");
         assert_eq!(mimetype.as_deref(), Some("text/plain"));
