@@ -254,7 +254,8 @@ impl Database {
         P: Params + Send + 'static,
     {
         let sql = sql.into();
-        self.write(move |conn| conn.execute(&sql, params)).await
+        self.write(move |conn| conn.prepare_cached(&sql)?.execute(params))
+            .await
     }
 
     /// Executes a batch of SQL statements on the dedicated writer thread.
@@ -271,7 +272,8 @@ impl Database {
         T: Send + 'static,
     {
         let sql = sql.into();
-        self.read(move |conn| conn.query_row(&sql, params, f)).await
+        self.read(move |conn| conn.prepare_cached(&sql)?.query_row(params, f))
+            .await
     }
 
     /// Executes a query and maps every resulting row into a `Vec<T>` on the reader thread pool.
@@ -288,7 +290,7 @@ impl Database {
     {
         let sql = sql.into();
         self.read(move |conn| {
-            let mut stmt = conn.prepare(&sql)?;
+            let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt.query_map(params, f)?;
             rows.collect::<rusqlite::Result<Vec<T>>>()
         })

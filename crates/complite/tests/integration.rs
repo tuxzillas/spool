@@ -285,3 +285,40 @@ async fn rejects_invalid_config_and_returns_closed_after_shutdown() {
     let after_close = db.read(|_| Ok(1)).await;
     assert!(matches!(after_close, Err(Error::Closed)));
 }
+
+#[compio::test]
+async fn repeated_queries_survive_schema_changes() {
+    let temp = TempDbFile::new("cache");
+    let db = Database::connect(&temp.path, DatabaseConfig::new().with_reader_threads(1))
+        .await
+        .expect("connect");
+    db.execute_batch("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);")
+        .await
+        .expect("create");
+
+    let columns = |db: Database| async move {
+        db.query_row("SELECT * FROM t", (), |row| Ok(row.as_ref().column_count()))
+            .await
+            .expect("select")
+    };
+    assert_eq!(columns(db.clone()).await, 1);
+    db.execute_batch("ALTER TABLE t ADD COLUMN b INTEGER DEFAULT 2;")
+        .await
+        .expect("alter");
+    assert_eq!(columns(db.clone()).await, 2);
+
+    for id in 0..3_i64 {
+        db.execute("INSERT INTO t (a, b) VALUES (?1, ?2)", (id, id * 10))
+            .await
+            .expect("insert");
+    }
+    let rows: Vec<i64> = db
+        .query_map("SELECT b FROM t WHERE b >= ?1 ORDER BY b", (10_i64,), |r| {
+            r.get(0)
+        })
+        .await
+        .expect("query");
+    assert_eq!(rows, vec![10, 20]);
+
+    db.close().await.expect("close");
+}
