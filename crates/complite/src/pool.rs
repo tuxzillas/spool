@@ -1,3 +1,4 @@
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -331,7 +332,8 @@ fn spawn_writer_thread(
             };
 
             while let Ok(job) = write_rx.recv_blocking() {
-                job(&mut conn);
+                // a panic only fails its own query, not the whole thread
+                let _ = catch_unwind(AssertUnwindSafe(|| job(&mut conn)));
             }
         })
         .map_err(Error::ThreadSpawn)?;
@@ -361,7 +363,7 @@ fn spawn_reader_thread(
             };
 
             while let Ok(job) = read_rx.recv_blocking() {
-                job(&conn);
+                let _ = catch_unwind(AssertUnwindSafe(|| job(&conn)));
             }
         })
         .map_err(Error::ThreadSpawn)?;

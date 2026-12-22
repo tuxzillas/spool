@@ -322,3 +322,35 @@ async fn repeated_queries_survive_schema_changes() {
 
     db.close().await.expect("close");
 }
+
+#[compio::test]
+async fn keeps_working_after_a_query_panics() {
+    let temp = TempDbFile::new("panic");
+    let db = Database::connect(&temp.path, DatabaseConfig::new().with_reader_threads(1))
+        .await
+        .expect("connect");
+    db.execute_batch("CREATE TABLE t (a INTEGER);")
+        .await
+        .expect("create");
+
+    let write: Result<(), Error> = db
+        .transaction(|tx| {
+            tx.execute("INSERT INTO t VALUES (1)", ())?;
+            panic!("boom")
+        })
+        .await;
+    assert!(write.is_err());
+    let read: Result<(), Error> = db.read(|_| panic!("boom")).await;
+    assert!(read.is_err());
+
+    db.execute("INSERT INTO t VALUES (2)", ())
+        .await
+        .expect("writer should still work");
+    let rows: Vec<i64> = db
+        .query_map("SELECT a FROM t", (), |row| row.get(0))
+        .await
+        .expect("reader should still work");
+    assert_eq!(rows, vec![2]);
+
+    db.close().await.expect("close");
+}
