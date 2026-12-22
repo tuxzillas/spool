@@ -12,6 +12,7 @@ A small Rust file-upload and serving service. Uploaded files are stored under th
 At startup, `spool` reads `spool.toml` from the current working directory. Configure the bind address and add a proper storage path there:
 
 ```toml
+[server]
 address = "0.0.0.0:3000"
 max_file_size_bytes = 1073741824
 storage_path = "/path/to/spool-storage/"

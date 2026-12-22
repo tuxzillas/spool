@@ -7,6 +7,7 @@ Thanks for taking an interest in `spool`. Here's a quick start guide to take off
 spool.toml is where you'll find your configuration. It's pretty self explanatory.
 
 ```toml
+[server]
 address = "0.0.0.0:3000" 
 max_file_size_bytes = 2147483648 # two gigabytes! (in bytes)
 storage_path = "/home/path/to/your/storage"
