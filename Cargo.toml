@@ -10,6 +10,7 @@ infer = "0.22.0"
 sha2 = "0.11.0"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-smol"] }
 spool-sqlite = { path = "crates/spool-sqlite" }
 spool-core = { path = "crates/spool-core" }
 complite = { path = "crates/complite" }

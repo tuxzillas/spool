@@ -1,6 +1,7 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
+use http::{HeaderValue, header};
 use std::path::PathBuf;
 use tako::{
     StatusCode,
@@ -30,73 +31,73 @@ pub async fn serve(
     resp.content_type = Some(mimetype);
     resp.file_name = None;
 
+    // make browsers download uploads instead of opening them
+    let mut resp = resp.into_response();
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    resp.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment"),
+    );
+
     Ok(resp)
 }
 
-/* #[allow(clippy::expect_used)]
+#[allow(clippy::expect_used)]
 #[cfg(test)]
 mod tests {
     use super::serve;
-    use crate::{Config, SpoolState};
-    use axum::{
-        body::to_bytes,
-        extract::{Path, State},
-        http::{StatusCode, header},
-        response::IntoResponse,
+    use crate::SpoolState;
+    use complite::DatabaseConfig;
+    use http::header;
+    use spool::{Config, ServerConfig, connect_db};
+    use tako::{
+        StatusCode,
+        extractors::{path::Path, state::State},
+        responder::Responder,
     };
-    use spool_core::Database;
-    use sqlx::sqlite::SqlitePoolOptions;
     use tempfile::TempDir;
 
-    #[tokio::test]
+    #[compio::test]
     async fn serves_untrusted_html_as_attachment_with_security_headers() {
         let storage = TempDir::new().expect("storage directory should be created");
         let hash = "a".repeat(64);
-        tokio::fs::write(storage.path().join(&hash), "<script>alert(1)</script>")
-            .await
+        std::fs::write(storage.path().join(&hash), "<script>alert(1)</script>")
             .expect("fixture file should be written");
-        let db = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
+        let db = connect_db("sqlite://:memory:", &DatabaseConfig::default())
             .await
             .expect("in-memory database should connect");
-        sqlx::migrate!("crates/spool-sqlite/migrations")
-            .run(&db)
-            .await
-            .expect("migrations should succeed");
-        let db = Database::Sqlite(db);
-        db.insert_file(&hash, "text/html", 26)
+        db.insert_file(&hash, "text/html", 25)
             .await
             .expect("HTML metadata should be inserted");
 
-        let response = serve(
-            State(SpoolState {
-                db,
-                config: Config {
+        let state = SpoolState {
+            db,
+            config: Config {
+                server: ServerConfig {
                     address: "http://localhost".to_owned(),
                     max_file_size_bytes: 1024,
-                    storage_path: storage.path().to_string_lossy().into_owned(),
+                    storage_path: storage.path().to_path_buf(),
                 },
-            }),
-            Path(hash.clone()),
-        )
-        .await
-        .expect("known file should be served")
-        .into_response();
+                database: DatabaseConfig::default(),
+            },
+        };
+        let response = serve(State(state.into()), Path(hash))
+            .await
+            .expect("known file should be served")
+            .into_response();
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "text/html");
-        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
         assert_eq!(
             response.headers()[header::CONTENT_DISPOSITION],
             "attachment"
         );
-        assert_eq!(
-            to_bytes(response.into_body(), usize::MAX)
-                .await
-                .expect("response body should read"),
-            "<script>alert(1)</script>"
-        );
     }
 }
-*/
