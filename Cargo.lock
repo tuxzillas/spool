@@ -2189,6 +2189,7 @@ dependencies = [
  "sha2 0.11.3",
  "spool-core",
  "spool-sqlite",
+ "sqlx",
  "tako-rs",
  "tempfile",
  "thiserror",
@@ -2204,6 +2205,7 @@ dependencies = [
  "complite",
  "spool-postgres",
  "spool-sqlite",
+ "sqlx",
 ]
 
 [[package]]
