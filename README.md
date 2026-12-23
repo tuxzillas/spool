@@ -16,6 +16,7 @@ At startup, `spool` reads `spool.toml` from the current working directory. Confi
 address = "0.0.0.0:3000"
 max_file_size_bytes = 1073741824
 storage_path = "/path/to/spool-storage/"
+max_connections = 512 # optional, this is the default
 ```
 
 Create the storage directory before starting the service. The SQLite database (`spool.db`) is created in the working directory and migrations are applied at startup. The default database backend is SQLite.

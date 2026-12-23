@@ -1,8 +1,10 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
+use compio::time::timeout;
+use send_wrapper::SendWrapper;
 use sha2::{Digest, Sha256};
-use std::{io::Write, path::Path};
+use std::{io::Write, path::Path, time::Duration};
 use tako::{
     StatusCode,
     extractors::{FromRequest, json::Json, multipart::TakoMultipart, state::State},
@@ -12,22 +14,44 @@ use tako::{
 use crate::SpoolState;
 use crate::types::ErrorStatus;
 
+use super::preamble::limit_preamble;
+
+const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Fails if the client stops sending for too long.
+async fn read_or_timeout<T>(read: impl Future<Output = T>) -> Result<T, ErrorStatus> {
+    // compio timers aren't Send but handlers have to be
+    SendWrapper::new(timeout(UPLOAD_IDLE_TIMEOUT, read))
+        .await
+        .map_err(|_| (StatusCode::REQUEST_TIMEOUT, "upload timed out").into())
+}
+
 pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), ErrorStatus> {
     let State(state) = State::<SpoolState>::from_request(&mut req)
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "missing server state"))?;
 
+    limit_preamble(&mut req);
+
     let TakoMultipart(mut multipart) = TakoMultipart::from_request(&mut req)
         .await
         .map_err(|_| (StatusCode::BAD_REQUEST, "invalid multipart body"))?;
 
-    let Some(mut field) = multipart
-        .next_field()
-        .await
+    let Some(mut field) = read_or_timeout(multipart.next_field())
+        .await?
         .map_err(|_| (StatusCode::BAD_REQUEST, "invalid multipart body"))?
     else {
         return Err((StatusCode::BAD_REQUEST, "missing file field").into());
     };
+
+    if field.name() != Some("file") {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "please include a file header",
+            "request did not include a file header",
+        )
+            .into());
+    }
 
     let max_bytes = state.config.server.max_file_size_bytes as u64;
     let mut fsize_bytes = 0u64;
@@ -47,9 +71,8 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
         .map(ToString::to_string);
     let filename = field.file_name().map(str::to_owned);
 
-    while let Some(chunk) = field
-        .chunk()
-        .await
+    while let Some(chunk) = read_or_timeout(field.chunk())
+        .await?
         .map_err(|_| (StatusCode::BAD_REQUEST, "failed to read field chunks"))?
     {
         fsize_bytes = fsize_bytes

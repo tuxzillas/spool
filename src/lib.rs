@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 /// Multipart boundaries and headers are part of the HTTP body, not the file payload.
 pub const MULTIPART_OVERHEAD_LIMIT_BYTES: u64 = 64 * 1024;
 
+const DEFAULT_MAX_CONNECTIONS: usize = 512;
+
 #[derive(Clone)]
 pub struct SpoolState {
     pub db: spool_core::Database,
@@ -32,6 +34,13 @@ pub struct ServerConfig {
     pub address: String,
     pub max_file_size_bytes: u64,
     pub storage_path: PathBuf,
+    /// Extra connections wait until another one closes.
+    #[serde(default = "default_max_connections")]
+    pub max_connections: usize,
+}
+
+fn default_max_connections() -> usize {
+    DEFAULT_MAX_CONNECTIONS
 }
 
 pub fn upload_body_limit(max_file_size_bytes: u64) -> u64 {
