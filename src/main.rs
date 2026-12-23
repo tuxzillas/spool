@@ -1,7 +1,7 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
-use tako::{CompioServer, extractors::multipart::MultipartConfig, router::Router};
+use tako::{CompioServer, ServerConfig, extractors::multipart::MultipartConfig, router::Router};
 
 use spool::{SpoolState, load_config, load_env};
 
@@ -56,10 +56,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("Spool listening on {}", state.config.server.address);
 
-    let server = CompioServer::builder().build().try_spawn_http(
-        compio::net::TcpListener::bind(&state.config.server.address).await?,
-        router,
-    );
+    let server = CompioServer::builder()
+        .config(ServerConfig {
+            max_connections: Some(state.config.server.max_connections),
+            ..ServerConfig::default()
+        })
+        .try_build()?
+        .try_spawn_http(
+            compio::net::TcpListener::bind(&state.config.server.address).await?,
+            router,
+        );
 
     #[allow(clippy::expect_used)]
     server.expect("it's over dude").shutdown_on_signal().await?;

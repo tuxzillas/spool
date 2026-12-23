@@ -80,6 +80,7 @@ mod tests {
                     address: "http://localhost".to_owned(),
                     max_file_size_bytes: 1024,
                     storage_path: storage.path().to_path_buf(),
+                    max_connections: 1,
                 },
                 database: DatabaseConfig::default(),
             },
