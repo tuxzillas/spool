@@ -285,3 +285,105 @@ async fn rejects_invalid_config_and_returns_closed_after_shutdown() {
     let after_close = db.read(|_| Ok(1)).await;
     assert!(matches!(after_close, Err(Error::Closed)));
 }
+
+#[compio::test]
+async fn repeated_queries_survive_schema_changes() {
+    let temp = TempDbFile::new("cache");
+    let db = Database::connect(&temp.path, DatabaseConfig::new().with_reader_threads(1))
+        .await
+        .expect("connect");
+    db.execute_batch("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);")
+        .await
+        .expect("create");
+
+    let columns = |db: Database| async move {
+        db.query_row("SELECT * FROM t", (), |row| Ok(row.as_ref().column_count()))
+            .await
+            .expect("select")
+    };
+    assert_eq!(columns(db.clone()).await, 1);
+    db.execute_batch("ALTER TABLE t ADD COLUMN b INTEGER DEFAULT 2;")
+        .await
+        .expect("alter");
+    assert_eq!(columns(db.clone()).await, 2);
+
+    for id in 0..3_i64 {
+        db.execute("INSERT INTO t (a, b) VALUES (?1, ?2)", (id, id * 10))
+            .await
+            .expect("insert");
+    }
+    let rows: Vec<i64> = db
+        .query_map("SELECT b FROM t WHERE b >= ?1 ORDER BY b", (10_i64,), |r| {
+            r.get(0)
+        })
+        .await
+        .expect("query");
+    assert_eq!(rows, vec![10, 20]);
+
+    db.close().await.expect("close");
+}
+
+#[compio::test]
+async fn keeps_working_after_a_query_panics() {
+    let temp = TempDbFile::new("panic");
+    let db = Database::connect(&temp.path, DatabaseConfig::new().with_reader_threads(1))
+        .await
+        .expect("connect");
+    db.execute_batch("CREATE TABLE t (a INTEGER);")
+        .await
+        .expect("create");
+
+    let write: Result<(), Error> = db
+        .transaction(|tx| {
+            tx.execute("INSERT INTO t VALUES (1)", ())?;
+            panic!("boom")
+        })
+        .await;
+    assert!(write.is_err());
+    let read: Result<(), Error> = db.read(|_| panic!("boom")).await;
+    assert!(read.is_err());
+
+    db.execute("INSERT INTO t VALUES (2)", ())
+        .await
+        .expect("writer should still work");
+    let rows: Vec<i64> = db
+        .query_map("SELECT a FROM t", (), |row| row.get(0))
+        .await
+        .expect("reader should still work");
+    assert_eq!(rows, vec![2]);
+
+    db.close().await.expect("close");
+}
+
+#[compio::test]
+async fn skips_reads_nobody_is_waiting_for() {
+    let db = Database::connect(":memory:", DatabaseConfig::new().with_reader_threads(1))
+        .await
+        .expect("connect");
+    static RAN: AtomicU64 = AtomicU64::new(0);
+
+    // keep the only reader busy so the next read has to queue
+    let busy = compio::runtime::spawn({
+        let db = db.clone();
+        async move {
+            db.read(|_| {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok(())
+            })
+            .await
+        }
+    });
+    compio::time::sleep(Duration::from_millis(50)).await;
+    let queued = db.read(|_| {
+        RAN.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    assert!(compio::time::timeout(Duration::from_millis(20), queued)
+        .await
+        .is_err());
+
+    busy.await.unwrap().expect("busy read");
+    db.read(|_| Ok(())).await.expect("next read");
+    assert_eq!(RAN.load(Ordering::Relaxed), 0);
+    db.close().await.expect("close");
+}

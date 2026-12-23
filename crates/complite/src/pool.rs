@@ -1,3 +1,4 @@
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -196,6 +197,10 @@ impl Database {
     {
         let (resp_tx, resp_rx) = oneshot::channel();
         let job: ReadJob = Box::new(move |conn: &Connection| {
+            // caller is gone, skip the work
+            if resp_tx.is_canceled() {
+                return;
+            }
             let result = f(conn).map_err(Error::Sqlite);
             let _ = resp_tx.send(result);
         });
@@ -254,7 +259,8 @@ impl Database {
         P: Params + Send + 'static,
     {
         let sql = sql.into();
-        self.write(move |conn| conn.execute(&sql, params)).await
+        self.write(move |conn| conn.prepare_cached(&sql)?.execute(params))
+            .await
     }
 
     /// Executes a batch of SQL statements on the dedicated writer thread.
@@ -271,7 +277,8 @@ impl Database {
         T: Send + 'static,
     {
         let sql = sql.into();
-        self.read(move |conn| conn.query_row(&sql, params, f)).await
+        self.read(move |conn| conn.prepare_cached(&sql)?.query_row(params, f))
+            .await
     }
 
     /// Executes a query and maps every resulting row into a `Vec<T>` on the reader thread pool.
@@ -288,7 +295,7 @@ impl Database {
     {
         let sql = sql.into();
         self.read(move |conn| {
-            let mut stmt = conn.prepare(&sql)?;
+            let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt.query_map(params, f)?;
             rows.collect::<rusqlite::Result<Vec<T>>>()
         })
@@ -329,7 +336,8 @@ fn spawn_writer_thread(
             };
 
             while let Ok(job) = write_rx.recv_blocking() {
-                job(&mut conn);
+                // a panic only fails its own query, not the whole thread
+                let _ = catch_unwind(AssertUnwindSafe(|| job(&mut conn)));
             }
         })
         .map_err(Error::ThreadSpawn)?;
@@ -359,7 +367,7 @@ fn spawn_reader_thread(
             };
 
             while let Ok(job) = read_rx.recv_blocking() {
-                job(&conn);
+                let _ = catch_unwind(AssertUnwindSafe(|| job(&conn)));
             }
         })
         .map_err(Error::ThreadSpawn)?;
