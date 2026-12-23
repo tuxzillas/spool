@@ -22,7 +22,7 @@ The project is under active development. Its current implementation uses the Com
 
 ## Configuration
 
-Spool reads `spool.toml` from the current working directory. The configuration is split into `[server]` and `[database] sections:
+Spool reads `spool.toml` from the current working directory. The configuration is split into `[server]`, `[database]`, and `[logging]` sections:
 
 ```toml
 [server]
@@ -35,6 +35,10 @@ max_connections = 512
 reader_threads = 4
 busy_timeout_millis = 5000
 synchronous = "normal"
+
+[logging]
+output = "stdout"
+file = "spool.log"
 ```
 
 ### Server settings
@@ -65,6 +69,17 @@ DATABASE_URL=sqlite://spool.db?mode=rwc
 ```
 
 The database file is relative to the working directory in this example. Spool initializes the database schema when it connects.
+
+### Logging settings
+
+Logging settings are optional:
+
+| Setting | Description |
+| --- | --- |
+| `output` | Where logs go: `stdout`, `file`, `both`, or `off`. Defaults to `stdout`. |
+| `file` | Log file used by `file` and `both`. New logs are added to the end, so restarting keeps the old ones. Defaults to `spool.log`. |
+
+Spool logs `INFO` and above. Set `RUST_LOG` to change the level, for example `RUST_LOG=debug`. The log file is not rotated or trimmed.
 
 ## Running Spool
 

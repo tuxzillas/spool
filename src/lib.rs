@@ -1,6 +1,9 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
+mod logging;
+
+pub use logging::{LogOutput, LoggingConfig, init_logging};
 pub use spool_core;
 pub use spool_core::connect_db;
 
@@ -26,6 +29,8 @@ pub struct Config {
     pub server: ServerConfig,
     #[serde(default)]
     pub database: DatabaseConfig,
+    #[serde(default)]
+    pub logging: LoggingConfig,
 }
 
 #[derive(Clone, Debug, Deserialize)]

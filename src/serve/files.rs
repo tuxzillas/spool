@@ -98,7 +98,7 @@ mod tests {
     use complite::DatabaseConfig;
     use http::header;
     use http_body::Body;
-    use spool::{Config, ServerConfig, connect_db};
+    use spool::{Config, LoggingConfig, ServerConfig, connect_db};
     use std::{future::poll_fn, pin::Pin};
     use tako::{
         StatusCode,
@@ -131,6 +131,7 @@ mod tests {
                     max_connections: 1,
                 },
                 database: DatabaseConfig::default(),
+                logging: LoggingConfig::default(),
             },
         };
         let headers = headers
