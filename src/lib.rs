@@ -49,17 +49,32 @@ pub fn upload_body_limit(max_file_size_bytes: u64) -> u64 {
 }
 
 /// Loads environment variables from a `.env` file if such exists.
+///
+/// # Errors
+///
+/// Currently this function never returns an error because missing or unreadable
+/// `.env` files are ignored.
 pub fn load_env() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
     Ok(())
 }
 
 /// Loads the configuration from a `spool.toml` file.
+///
+/// # Errors
+///
+/// Returns an error if `spool.toml` cannot be read, is not valid UTF-8, or
+/// cannot be parsed as a valid [`Config`] TOML document.
 pub async fn load_config() -> Result<Config, Box<dyn std::error::Error>> {
     load_config_from("spool.toml").await
 }
 
 /// Loads the configuration from a specific TOML file path.
+///
+/// # Errors
+///
+/// Returns an error if `path` cannot be read, is not valid UTF-8, or cannot be
+/// parsed as a valid [`Config`] TOML document.
 pub async fn load_config_from(
     path: impl AsRef<Path>,
 ) -> Result<Config, Box<dyn std::error::Error>> {
@@ -68,6 +83,10 @@ pub async fn load_config_from(
 }
 
 /// Ensures the storage directory exists.
+///
+/// # Errors
+///
+/// Returns an error if creating `path` or any missing parent directory fails.
 pub async fn setup_storage(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     DirBuilder::new().recursive(true).create(path).await?;
     Ok(())
