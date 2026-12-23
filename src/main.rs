@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use tako::{CompioServer, ServerConfig, extractors::multipart::MultipartConfig, router::Router};
-use tracing_subscriber::filter::{EnvFilter, LevelFilter};
 
-use spool::{SpoolState, load_config, load_env};
+use spool::{SpoolState, init_logging, load_config, load_env};
 
 mod download;
 mod serve;
@@ -20,21 +19,15 @@ fn upload_body_limit(max_file_size_bytes: u64) -> u64 {
 
 #[compio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::builder()
-                .with_default_directive(LevelFilter::INFO.into())
-                .from_env_lossy(),
-        )
-        .init();
+    load_env()?;
+
+    let config = load_config().await?;
+
+    init_logging(&config.logging)?;
 
     tracing::info!("Starting spool server...");
 
-    load_env()?;
-
     let database_url = std::env::var("DATABASE_URL")?;
-
-    let config = load_config().await?;
 
     let db = spool::connect_db(&database_url, &config.database).await?;
 
