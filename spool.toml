@@ -1,3 +1,7 @@
+# this file is case and typo sensitive!
+# make sure to use correct spelling and case for values
+# otherwise it will silently use defaults!
+
 [server]
 address = "0.0.0.0:3000"
 max_file_size_bytes = 2147483648
