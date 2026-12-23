@@ -43,6 +43,7 @@ fn default_max_connections() -> usize {
     DEFAULT_MAX_CONNECTIONS
 }
 
+#[must_use]
 pub fn upload_body_limit(max_file_size_bytes: u64) -> u64 {
     max_file_size_bytes.saturating_add(MULTIPART_OVERHEAD_LIMIT_BYTES)
 }
@@ -73,6 +74,7 @@ pub async fn setup_storage(path: &Path) -> Result<(), Box<dyn std::error::Error>
 }
 
 /// Resolves a single-segment file key/hash safely inside `storage_path`.
+#[must_use]
 pub fn resolve_storage_file(storage_path: &Path, key: &str) -> Option<PathBuf> {
     if key.is_empty() || key.contains('/') || key.contains('\\') {
         return None;

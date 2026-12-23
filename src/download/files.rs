@@ -53,7 +53,7 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
             .into());
     }
 
-    let max_bytes = state.config.server.max_file_size_bytes as u64;
+    let max_bytes = state.config.server.max_file_size_bytes;
     let mut fsize_bytes = 0u64;
     let mut hasher = Sha256::new();
 
