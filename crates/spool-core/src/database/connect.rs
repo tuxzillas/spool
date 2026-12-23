@@ -26,5 +26,6 @@ async fn connect_sqlite(
     config: &DatabaseConfig,
 ) -> Result<CompliteDatabase, Box<dyn Error>> {
     let db = CompliteDatabase::connect(path, config.clone()).await?;
+    spool_sqlite::migrate(&db).await?;
     Ok(db)
 }
