@@ -1989,6 +1989,7 @@ dependencies = [
  "infer",
  "mime_guess",
  "multer",
+ "send_wrapper",
  "serde",
  "sha2 0.11.3",
  "spool-core",
