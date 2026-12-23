@@ -13,5 +13,5 @@ busy_timeout_millis = 5000
 synchronous = "normal"
 
 [logging]
-output = "stdout" # stdout, file, both or off
+output = "both" # stdout, file, both or off
 file = "spool.log"
