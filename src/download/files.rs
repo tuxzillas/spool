@@ -44,6 +44,15 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
         return Err((StatusCode::BAD_REQUEST, "missing file field").into());
     };
 
+    if field.name() != Some("file") {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "please include a file header",
+            "request did not include a file header",
+        )
+            .into());
+    }
+
     let max_bytes = state.config.server.max_file_size_bytes as u64;
     let mut fsize_bytes = 0u64;
     let mut hasher = Sha256::new();
