@@ -12,10 +12,14 @@ use tako::{
 use crate::SpoolState;
 use crate::types::ErrorStatus;
 
+use super::preamble::limit_preamble;
+
 pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), ErrorStatus> {
     let State(state) = State::<SpoolState>::from_request(&mut req)
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "missing server state"))?;
+
+    limit_preamble(&mut req);
 
     let TakoMultipart(mut multipart) = TakoMultipart::from_request(&mut req)
         .await
