@@ -32,7 +32,7 @@ resolver = "3"
 members = [
   "crates/spool-core",
   "crates/spool-sqlite",
-  "crates/complite",]
+  "crates/complite", "crates/tempiofile",]
 
 [profile.release]
 lto = true
