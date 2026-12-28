@@ -5,8 +5,6 @@ use serde::Deserialize;
 const DEFAULT_READER_THREADS: u32 = 4;
 const DEFAULT_BUSY_TIMEOUT_MILLIS: u64 = 5_000;
 const DEFAULT_SYNCHRONOUS: &str = "NORMAL";
-// SQLite stores the timeout as an i32
-const MAX_BUSY_TIMEOUT_MILLIS: u64 = i32::MAX as u64;
 
 /// Configuration used when connecting to a SQLite [`Database`](crate::Database).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -67,9 +65,11 @@ impl DatabaseConfig {
         let busy_timeout_millis = self
             .busy_timeout_millis
             .unwrap_or(DEFAULT_BUSY_TIMEOUT_MILLIS);
-        if busy_timeout_millis > MAX_BUSY_TIMEOUT_MILLIS {
+        // SQLite stores the timeout as an i32
+        if i32::try_from(busy_timeout_millis).is_err() {
             return Err(Error::InvalidConfig(format!(
-                "busy_timeout_millis must be at most {MAX_BUSY_TIMEOUT_MILLIS}"
+                "busy_timeout_millis must be at most {}",
+                i32::MAX
             )));
         }
 
@@ -106,7 +106,7 @@ fn normalize_synchronous(raw: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DatabaseConfig, MAX_BUSY_TIMEOUT_MILLIS};
+    use super::DatabaseConfig;
     use serde::de::value::{Error, MapDeserializer};
     use serde::Deserialize;
 
@@ -123,7 +123,7 @@ mod tests {
             DatabaseConfig::new().with_synchronous("nuhuh"),
             DatabaseConfig::new().with_synchronous(""),
             DatabaseConfig::new().with_reader_threads(0),
-            DatabaseConfig::new().with_busy_timeout_millis(MAX_BUSY_TIMEOUT_MILLIS + 1),
+            DatabaseConfig::new().with_busy_timeout_millis(2_147_483_648),
         ] {
             assert!(config.resolve().is_err(), "{config:?}");
         }
@@ -131,7 +131,7 @@ mod tests {
         for config in [
             DatabaseConfig::new(),
             DatabaseConfig::new().with_synchronous("normal"),
-            DatabaseConfig::new().with_busy_timeout_millis(MAX_BUSY_TIMEOUT_MILLIS),
+            DatabaseConfig::new().with_busy_timeout_millis(2_147_483_647),
         ] {
             assert!(config.resolve().is_ok(), "{config:?}");
         }
