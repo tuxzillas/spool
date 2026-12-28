@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use serde::Deserialize;
-use std::{fs::OpenOptions, path::PathBuf, sync::Arc};
-use tracing::Subscriber;
+use std::{fmt::Debug, fs::OpenOptions, path::PathBuf, sync::Arc};
+use tracing::{
+    Event, Subscriber,
+    field::{Field, Visit},
+};
 use tracing_subscriber::{
+    Layer,
     filter::{EnvFilter, LevelFilter},
     fmt,
+    layer::Context,
     prelude::*,
 };
 
@@ -70,8 +75,35 @@ fn subscriber(
                 .with_default_directive(LevelFilter::INFO.into())
                 .from_env_lossy(),
         )
+        .with(HideIdleTimeouts)
         .with(file)
         .with(stdout))
+}
+
+/// Browsers keep connections open after a request in case they need them again.
+/// tako logs an error each time one of those gets closed for being idle.
+struct HideIdleTimeouts;
+
+impl<S: Subscriber> Layer<S> for HideIdleTimeouts {
+    fn event_enabled(&self, event: &Event<'_>, _: Context<'_, S>) -> bool {
+        if !event.metadata().target().starts_with("tako_rs_server") {
+            return true;
+        }
+
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        !message.0.ends_with("read header from client timeout")
+    }
+}
+
+struct Message(String);
+
+impl Visit for Message {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
 }
 
 #[allow(clippy::expect_used)]
@@ -122,6 +154,29 @@ mod tests {
         assert!(logs.contains("second run"));
         // no color codes
         assert!(!logs.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn hides_idle_timeouts_but_not_other_connection_errors() {
+        let directory = TempDir::new().expect("temporary directory should be created");
+        let config = LoggingConfig {
+            output: LogOutput::File,
+            file: directory.path().join("spool.log"),
+        };
+
+        let subscriber = subscriber(&config).expect("log file should open");
+        tracing::subscriber::with_default(subscriber, || {
+            for error in ["read header from client timeout", "connection reset"] {
+                tracing::error!(
+                    target: "tako_rs_server::server_compio::connection",
+                    "Error serving connection: {error}"
+                );
+            }
+        });
+
+        let logs = std::fs::read_to_string(&config.file).expect("log file should be readable");
+        assert_eq!(logs.lines().count(), 1, "{logs}");
+        assert!(logs.contains("connection reset"));
     }
 
     #[test]
