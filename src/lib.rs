@@ -7,9 +7,10 @@ pub use logging::{LogOutput, LoggingConfig, init_logging};
 pub use spool_core;
 pub use spool_core::connect_db;
 
-use compio::fs::DirBuilder;
+use compio::{fs::DirBuilder, net::TcpListener};
 use complite::DatabaseConfig;
 use serde::Deserialize;
+use socket2::SockRef;
 use std::path::{Component, Path, PathBuf};
 
 /// Multipart boundaries and headers are part of the HTTP body, not the file payload.
@@ -107,6 +108,21 @@ pub async fn setup_storage(path: &Path) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
+/// Starts listening for connections on `address`.
+///
+/// Without nodelay, small downloads wait 40 ms when a connection is reused.
+/// tako doesn't set it for compio, but connections get it from the listener.
+///
+/// # Errors
+///
+/// Returns an error if `address` can't be used.
+pub async fn listen(address: &str) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind(address).await?;
+    SockRef::from(&listener).set_tcp_nodelay(true)?;
+
+    Ok(listener)
+}
+
 /// Resolves a single-segment file key/hash safely inside `storage_path`.
 #[must_use]
 pub fn resolve_storage_file(storage_path: &Path, key: &str) -> Option<PathBuf> {
@@ -124,8 +140,19 @@ pub fn resolve_storage_file(storage_path: &Path, key: &str) -> Option<PathBuf> {
 #[allow(clippy::expect_used)]
 #[cfg(test)]
 mod tests {
-    use super::load_config_from;
+    use super::{listen, load_config_from};
     use tempfile::TempDir;
+
+    #[compio::test]
+    async fn small_downloads_are_not_delayed() {
+        let listener = listen("127.0.0.1:0").await.expect("port should be free");
+        let address = listener.local_addr().expect("address should be known");
+        let _client = std::net::TcpStream::connect(address).expect("client should connect");
+
+        let (connection, _) = listener.accept().await.expect("connection should arrive");
+
+        assert!(connection.nodelay().expect("nodelay should be readable"));
+    }
 
     #[compio::test]
     async fn config_errors_say_what_is_wrong_and_where() {
