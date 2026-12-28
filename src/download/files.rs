@@ -26,6 +26,8 @@ async fn read_or_timeout<T>(read: impl Future<Output = T>) -> Result<T, ErrorSta
         .map_err(|_| (StatusCode::REQUEST_TIMEOUT, "upload timed out").into())
 }
 
+// duckie why in the NAME of our holy lord did you not rewrite the tests
+
 pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), ErrorStatus> {
     let State(state) = State::<SpoolState>::from_request(&mut req)
         .await

@@ -53,6 +53,8 @@ Container support is not currently included.
 
 don't even try yet. We are NOT production ready.
 
-## Development status
+## License
 
-`spool` is experimental and its interfaces and configuration may change.
+`spool` is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution notices.
+
+Note: the bundled `crates/complite` and `crates/tempiofile` crates are licensed under the MIT License (see `crates/complite/Cargo.toml` and `crates/tempiofile/Cargo.toml`).

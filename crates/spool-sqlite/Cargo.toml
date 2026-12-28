@@ -2,6 +2,7 @@
 name = "spool-sqlite"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [dependencies]
 compio = { version = "0.19.2", features = ["macros", "fs", "io"] }

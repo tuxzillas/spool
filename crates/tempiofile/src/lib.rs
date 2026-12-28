@@ -1,3 +1,6 @@
+// Copyright 2026 Tuxzilla (https://tuxzilla.com)
+// SPDX-License-Identifier: MIT
+
 pub fn add(left: u64, right: u64) -> u64 {
     left + right
 }
