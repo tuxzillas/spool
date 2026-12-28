@@ -88,3 +88,26 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::expect_used)]
+mod tests {
+    use compio::{
+        driver::{DriverType, ProactorBuilder},
+        runtime::RuntimeBuilder,
+    };
+
+    // docker blocks io_uring, so spool can't start there without the fallback
+    #[test]
+    fn can_run_without_io_uring() {
+        let mut proactor = ProactorBuilder::new();
+        proactor.driver_type(DriverType::Poll);
+
+        let runtime = RuntimeBuilder::new()
+            .with_proactor(proactor)
+            .build()
+            .expect("create runtime");
+
+        assert_eq!(runtime.driver_type(), DriverType::Poll);
+    }
+}
