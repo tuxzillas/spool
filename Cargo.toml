@@ -24,6 +24,7 @@ tako-rs = { version = "2.7.1", features = ["multipart", "compio", "file-stream"]
 http = "1.6.0"
 http-body = "1.1.0"
 multer = "3.1.0"
+socket2 = "0.6.7"
 send_wrapper = { version = "0.6.0", features = ["futures"] }
 compio = { version = "0.19.2", features = ["macros", "fs", "net", "io", "time"] }
 anyhow = "1.0"

@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 use tako::{CompioServer, ServerConfig, extractors::multipart::MultipartConfig, router::Router};
 
-use spool::{SpoolState, init_logging, load_config, load_env};
+use spool::{SpoolState, init_logging, listen, load_config, load_env};
 
 mod download;
 mod error;
@@ -67,7 +67,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     router.post("/upload", download::files::download);
 
     let address = &state.config.server.address;
-    let listener = compio::net::TcpListener::bind(address)
+    let listener = listen(address)
         .await
         .map_err(|error| format!("cannot listen on {address}: {error}"))?;
 
