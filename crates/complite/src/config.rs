@@ -5,9 +5,12 @@ use serde::Deserialize;
 const DEFAULT_READER_THREADS: u32 = 4;
 const DEFAULT_BUSY_TIMEOUT_MILLIS: u64 = 5_000;
 const DEFAULT_SYNCHRONOUS: &str = "NORMAL";
+// SQLite stores the timeout as an i32
+const MAX_BUSY_TIMEOUT_MILLIS: u64 = i32::MAX as u64;
 
 /// Configuration used when connecting to a SQLite [`Database`](crate::Database).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DatabaseConfig {
     /// Number of dedicated reader threads to spawn.
     ///
@@ -64,6 +67,11 @@ impl DatabaseConfig {
         let busy_timeout_millis = self
             .busy_timeout_millis
             .unwrap_or(DEFAULT_BUSY_TIMEOUT_MILLIS);
+        if busy_timeout_millis > MAX_BUSY_TIMEOUT_MILLIS {
+            return Err(Error::InvalidConfig(format!(
+                "busy_timeout_millis must be at most {MAX_BUSY_TIMEOUT_MILLIS}"
+            )));
+        }
 
         let synchronous = match self.synchronous.as_deref() {
             Some(raw) => normalize_synchronous(raw)?,
@@ -93,5 +101,39 @@ fn normalize_synchronous(raw: &str) -> Result<String> {
         _ => Err(Error::InvalidConfig(format!(
             "unsupported synchronous mode '{trimmed}'; expected OFF, NORMAL, FULL, or EXTRA"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DatabaseConfig, MAX_BUSY_TIMEOUT_MILLIS};
+    use serde::de::value::{Error, MapDeserializer};
+    use serde::Deserialize;
+
+    #[test]
+    fn rejects_misspelled_settings() {
+        let settings = MapDeserializer::<_, Error>::new([("raeder_threads", 4_u32)].into_iter());
+        let error = DatabaseConfig::deserialize(settings).unwrap_err();
+        assert!(error.to_string().contains("unknown field `raeder_threads`"));
+    }
+
+    #[test]
+    fn rejects_bad_values() {
+        for config in [
+            DatabaseConfig::new().with_synchronous("nuhuh"),
+            DatabaseConfig::new().with_synchronous(""),
+            DatabaseConfig::new().with_reader_threads(0),
+            DatabaseConfig::new().with_busy_timeout_millis(MAX_BUSY_TIMEOUT_MILLIS + 1),
+        ] {
+            assert!(config.resolve().is_err(), "{config:?}");
+        }
+
+        for config in [
+            DatabaseConfig::new(),
+            DatabaseConfig::new().with_synchronous("normal"),
+            DatabaseConfig::new().with_busy_timeout_millis(MAX_BUSY_TIMEOUT_MILLIS),
+        ] {
+            assert!(config.resolve().is_ok(), "{config:?}");
+        }
     }
 }
