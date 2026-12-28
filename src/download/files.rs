@@ -1,18 +1,20 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
+use bytes::Bytes;
 use compio::time::timeout;
+use http_body::Body;
 use send_wrapper::SendWrapper;
 use sha2::{Digest, Sha256};
-use std::{io::Write, path::Path, time::Duration};
+use std::{future::poll_fn, io::Write, path::Path, pin::Pin, time::Duration};
 use tako::{
     StatusCode,
     extractors::{FromRequest, json::Json, multipart::TakoMultipart, state::State},
     types::Request,
 };
 
-use crate::SpoolState;
 use crate::error::Error;
+use crate::{SpoolState, upload_body_limit};
 
 use super::preamble::limit_preamble;
 
@@ -24,6 +26,27 @@ async fn read_or_timeout<T>(read: impl Future<Output = T>) -> Result<T, Error> {
     SendWrapper::new(timeout(UPLOAD_IDLE_TIMEOUT, read))
         .await
         .map_err(|_| (StatusCode::REQUEST_TIMEOUT, "upload timed out").into())
+}
+
+/// Reads the rest of the upload without keeping it.
+/// Browsers show an error if they get an answer while they're still sending.
+async fn skip_rest(req: &mut Request, mut allowed: u64) -> Result<(), Error> {
+    while let Some(frame) =
+        read_or_timeout(poll_fn(|cx| Pin::new(req.body_mut()).poll_frame(cx))).await?
+    {
+        let frame = frame.map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                "failed to read the rest of the upload",
+            )
+        })?;
+
+        allowed = allowed
+            .checked_sub(frame.data_ref().map_or(0, Bytes::len) as u64)
+            .ok_or((StatusCode::PAYLOAD_TOO_LARGE, "upload too large"))?;
+    }
+
+    Ok(())
 }
 
 // duckie why in the NAME of our holy lord did you not rewrite the tests
@@ -93,14 +116,9 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
         file.write_all(&chunk)?;
     }
     drop(field);
+    drop(multipart);
 
-    if read_or_timeout(multipart.next_field())
-        .await?
-        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid multipart body"))?
-        .is_some()
-    {
-        return Err((StatusCode::BAD_REQUEST, "too many multipart fields").into());
-    }
+    skip_rest(&mut req, upload_body_limit(max_bytes) - fsize_bytes).await?;
 
     let mimetype = sniffed
         .or(content_type)
@@ -138,13 +156,21 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
 mod tests {
     use super::download;
     use crate::SpoolState;
+    use bytes::Bytes;
     use complite::DatabaseConfig;
     use http::header;
-    use http_body::Body;
+    use http_body::{Body, Frame};
     use sha2::{Digest, Sha256};
     use spool::{Config, LoggingConfig, ServerConfig, connect_db, upload_body_limit};
     use spool_core::Database;
-    use std::{future::poll_fn, path::PathBuf, pin::Pin};
+    use std::{
+        future::poll_fn,
+        io,
+        path::PathBuf,
+        pin::Pin,
+        task::{Context, Poll},
+        vec,
+    };
     use tako::{
         StatusCode, body::TakoBody, extractors::multipart::MultipartConfig, router::Router,
         types::Response,
@@ -205,6 +231,10 @@ mod tests {
         }
 
         async fn upload(&self, body: impl Into<Vec<u8>>) -> (StatusCode, String) {
+            self.send(TakoBody::from(body.into())).await
+        }
+
+        async fn send(&self, body: TakoBody) -> (StatusCode, String) {
             let request = http::Request::builder()
                 .method("POST")
                 .uri("/upload")
@@ -212,7 +242,7 @@ mod tests {
                     header::CONTENT_TYPE,
                     "multipart/form-data; boundary=boundary",
                 )
-                .body(TakoBody::from(body.into()))
+                .body(body)
                 .expect("request should build");
             let response = self.router.dispatch(request).await;
             (response.status(), read_body(response).await)
@@ -242,6 +272,30 @@ mod tests {
         async fn assert_nothing_stored(&self) {
             assert_eq!(self.stored_files(), 0);
             assert_eq!(self.rows().await, []);
+        }
+    }
+
+    /// Arrives one chunk at a time, like a real upload.
+    struct Chunks {
+        chunks: vec::IntoIter<io::Result<Bytes>>,
+        ready: bool,
+    }
+
+    impl Body for Chunks {
+        type Data = Bytes;
+        type Error = io::Error;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<io::Result<Frame<Bytes>>>> {
+            self.ready = !self.ready;
+            if self.ready {
+                Poll::Ready(self.chunks.next().map(|chunk| chunk.map(Frame::data)))
+            } else {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
         }
     }
 
@@ -423,7 +477,6 @@ mod tests {
             b"--boundary\r\n\r\nbody\r\n--boundary--\r\n".to_vec(),
             b"--boundary\r\nContent-Disposition: invalid\r\n\r\nbody\r\n--boundary--\r\n".to_vec(),
             b"--boundary\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nbody\r\n--wrong--\r\n".to_vec(),
-            b"--boundary\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nbody\r\n--boundary\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nsecond\r\n--boundary--\r\n".to_vec(),
         ];
 
         for (index, body) in cases.into_iter().enumerate() {
@@ -434,6 +487,48 @@ mod tests {
                 "malformed body {index} unexpectedly passed"
             );
             server.assert_nothing_stored().await;
+        }
+    }
+
+    #[compio::test]
+    async fn reads_and_ignores_everything_after_the_file() {
+        let file = "--boundary\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nfirst\r\n--boundary\r\n";
+        let second_file =
+            "Content-Disposition: form-data; name=\"file\"\r\n\r\nsecond\r\n--boundary--\r\n";
+        let text_field =
+            "Content-Disposition: form-data; name=\"note\"\r\n\r\nhi\r\n--boundary--\r\n";
+        let junk = || Ok(Bytes::from(vec![b'x'; 1024]));
+        let cut_off = || Err(io::ErrorKind::UnexpectedEof.into());
+
+        for (rest, expected) in [
+            (vec![Ok(second_file.into())], StatusCode::CREATED),
+            (vec![Ok(text_field.into())], StatusCode::CREATED),
+            (vec![junk(), junk()], StatusCode::CREATED),
+            (vec![junk(), cut_off()], StatusCode::BAD_REQUEST),
+            (
+                (0..70).map(|_| junk()).collect(),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+        ] {
+            let server = TestServer::new(1024).await;
+            let mut chunks = vec![Ok(file.into())];
+            chunks.extend(rest);
+
+            let (status, body) = server
+                .send(TakoBody::new(Chunks {
+                    chunks: chunks.into_iter(),
+                    ready: false,
+                }))
+                .await;
+
+            assert_eq!(status, expected, "{body}");
+            if status == StatusCode::CREATED {
+                assert_eq!(body, url(b"first"));
+                assert_eq!(server.read(&hash(b"first")), b"first");
+                assert_eq!(server.rows().await.len(), 1);
+            } else {
+                server.assert_nothing_stored().await;
+            }
         }
     }
 
