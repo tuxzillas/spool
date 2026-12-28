@@ -124,290 +124,315 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
     ))
 }
 
-/*#[allow(clippy::cast_possible_wrap)]
 #[allow(clippy::expect_used)]
 #[cfg(test)]
 mod tests {
     use super::download;
-    use crate::{Config, SpoolState};
-    use axum::{
-        Json,
-        body::Body,
-        extract::{FromRequest, Multipart, State},
-        http::{Request, StatusCode},
-        response::IntoResponse,
-    };
-    use sha2::Digest;
+    use crate::SpoolState;
+    use complite::DatabaseConfig;
+    use http::header;
+    use http_body::Body;
+    use sha2::{Digest, Sha256};
+    use spool::{Config, LoggingConfig, ServerConfig, connect_db, upload_body_limit};
     use spool_core::Database;
-    use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
+    use std::{future::poll_fn, path::PathBuf, pin::Pin};
+    use tako::{
+        StatusCode, body::TakoBody, extractors::multipart::MultipartConfig, router::Router,
+        types::Response,
+    };
     use tempfile::TempDir;
 
-    fn sqlite_pool(database: &Database) -> Option<&SqlitePool> {
-        match database {
-            Database::Sqlite(pool) => Some(pool),
-            Database::Postgres(_) => None,
+    struct TestServer {
+        storage: TempDir,
+        db: Database,
+        router: Router,
+    }
+
+    impl TestServer {
+        async fn new(max_file_size_bytes: u64) -> Self {
+            let storage = TempDir::new().expect("temporary storage should be created");
+            let path = storage.path().to_path_buf();
+            Self::with_storage_path(storage, path, max_file_size_bytes).await
+        }
+
+        async fn with_storage_path(
+            storage: TempDir,
+            storage_path: PathBuf,
+            max_file_size_bytes: u64,
+        ) -> Self {
+            let db = connect_db("sqlite://:memory:", &DatabaseConfig::default())
+                .await
+                .expect("in-memory database should connect");
+            let limit = upload_body_limit(max_file_size_bytes);
+
+            // same setup as main
+            let mut router = Router::new();
+            router.with_state(SpoolState {
+                db: db.clone(),
+                config: Config {
+                    server: ServerConfig {
+                        address: "http://localhost".to_owned(),
+                        max_file_size_bytes,
+                        storage_path,
+                        max_connections: 1,
+                    },
+                    database: DatabaseConfig::default(),
+                    logging: LoggingConfig::default(),
+                },
+            });
+            router.with_state(
+                MultipartConfig::new()
+                    .total_size_limit(limit)
+                    .per_part_size_limit(limit)
+                    .max_parts(1),
+            );
+            router.post("/upload", download);
+
+            Self {
+                storage,
+                db,
+                router,
+            }
+        }
+
+        async fn upload(&self, body: impl Into<Vec<u8>>) -> (StatusCode, String) {
+            let request = http::Request::builder()
+                .method("POST")
+                .uri("/upload")
+                .header(
+                    header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=boundary",
+                )
+                .body(TakoBody::from(body.into()))
+                .expect("request should build");
+            let response = self.router.dispatch(request).await;
+            (response.status(), read_body(response).await)
+        }
+
+        fn stored_files(&self) -> usize {
+            std::fs::read_dir(self.storage.path())
+                .expect("storage should exist")
+                .count()
+        }
+
+        fn read(&self, hash: &str) -> Vec<u8> {
+            std::fs::read(self.storage.path().join(hash)).expect("file should exist")
+        }
+
+        async fn rows(&self) -> Vec<(String, String, i64)> {
+            let Database::Sqlite(db) = &self.db;
+            db.query_map(
+                "SELECT hash_filename, mimetype, file_size_bytes FROM files",
+                (),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .await
+            .expect("metadata query should succeed")
+        }
+
+        async fn assert_nothing_stored(&self) {
+            assert_eq!(self.stored_files(), 0);
+            assert_eq!(self.rows().await, []);
         }
     }
 
-    async fn test_state(storage: &TempDir, max_file_size_bytes: usize) -> SpoolState {
-        let db = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("in-memory database should connect");
-        sqlx::migrate!("crates/spool-sqlite/migrations")
-            .run(&db)
-            .await
-            .expect("migrations should succeed");
-        SpoolState {
-            db: Database::Sqlite(db),
-            config: Config {
-                address: "http://localhost".to_owned(),
-                max_file_size_bytes,
-                storage_path: storage.path().to_string_lossy().into_owned(),
-            },
+    async fn read_body(response: Response) -> String {
+        let mut body = response.into_body();
+        let mut out = Vec::new();
+        while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+            out.extend(
+                frame
+                    .expect("body should be readable")
+                    .into_data()
+                    .expect("body should only contain data"),
+            );
         }
+        String::from_utf8(out).expect("body should be text")
     }
 
-    async fn multipart(body: &str) -> Multipart {
-        let request = Request::builder()
-            .header("content-type", "multipart/form-data; boundary=boundary")
-            .body(Body::from(body.to_owned()))
-            .expect("request should build");
-        Multipart::from_request(request, &())
-            .await
-            .expect("multipart request should parse")
+    fn hash(data: &[u8]) -> String {
+        hex::encode(Sha256::digest(data))
     }
 
-    fn file_part(name: &str, headers: &str, content: &str) -> String {
-        format!(
-            "--boundary\r\nContent-Disposition: form-data; name=\"{name}\"{headers}\r\n\r\n{content}\r\n--boundary--\r\n"
+    fn url(data: &[u8]) -> String {
+        format!("\"http://localhost/{}\"", hash(data))
+    }
+
+    fn file_part(name: &str, headers: &str, content: &[u8]) -> Vec<u8> {
+        let mut body = format!(
+            "--boundary\r\nContent-Disposition: form-data; name=\"{name}\"{headers}\r\n\r\n"
         )
+        .into_bytes();
+        body.extend_from_slice(content);
+        body.extend_from_slice(b"\r\n--boundary--\r\n");
+        body
     }
 
-    #[tokio::test]
+    #[compio::test]
     async fn stores_file_with_content_hash_size_and_detected_mime_type() {
-        let storage = TempDir::new().expect("temporary storage should be created");
-        let state = test_state(&storage, 1024).await;
+        let server = TestServer::new(1024).await;
         let data = b"hello upload";
-        let body = format!(
-            "--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"note.txt\"\r\nContent-Type: text/plain\r\n\r\n{}\r\n--boundary--\r\n",
-            String::from_utf8_lossy(data)
-        );
 
-        let (status, Json(url)) = download(State(state.clone()), multipart(&body).await)
-            .await
-            .expect("upload should succeed");
-        let hash = hex::encode(sha2::Sha256::digest(data));
+        let (status, body) = server
+            .upload(file_part(
+                "file",
+                "; filename=\"note.txt\"\r\nContent-Type: text/plain",
+                data,
+            ))
+            .await;
+
         assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(url, format!("http://localhost/{hash}"));
+        assert_eq!(body, url(data));
+        assert_eq!(server.read(&hash(data)), data);
         assert_eq!(
-            std::fs::read(storage.path().join(&hash)).expect("file should exist"),
-            data
+            server.rows().await,
+            [(hash(data), "text/plain".to_owned(), 12)]
         );
-        let row: (String, i64) =
-            sqlx::query_as("SELECT mimetype, file_size_bytes FROM files WHERE hash_filename = ?")
-                .bind(&hash)
-                .fetch_one(sqlite_pool(&state.db).expect("test database should be SQLite"))
-                .await
-                .expect("metadata should be inserted");
-        assert_eq!(row, ("text/plain".to_owned(), data.len() as i64));
     }
 
-    #[tokio::test]
+    #[compio::test]
     async fn repeated_upload_returns_created_and_preserves_blob_metadata() {
-        let storage = TempDir::new().expect("temporary storage should be created");
-        let state = test_state(&storage, 1024).await;
+        let server = TestServer::new(1024).await;
         let data = b"repeat upload";
-        let body = format!(
-            "--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"first.txt\"\r\nContent-Type: text/plain\r\n\r\n{}\r\n--boundary--\r\n",
-            String::from_utf8_lossy(data)
-        );
 
-        for _ in 0..2 {
-            let (status, Json(url)) = download(State(state.clone()), multipart(&body).await)
-                .await
-                .expect("identical upload should succeed");
-            let hash = hex::encode(sha2::Sha256::digest(data));
+        // the second type is different, but the first one is kept
+        for content_type in ["text/plain", "text/html"] {
+            let headers = format!("\r\nContent-Type: {content_type}");
+            let (status, body) = server.upload(file_part("file", &headers, data)).await;
             assert_eq!(status, StatusCode::CREATED);
-            assert_eq!(url, format!("http://localhost/{hash}"));
+            assert_eq!(body, url(data));
         }
 
-        let hash = hex::encode(sha2::Sha256::digest(data));
+        assert_eq!(server.read(&hash(data)), data);
+        assert_eq!(server.stored_files(), 1);
         assert_eq!(
-            std::fs::read(storage.path().join(&hash)).expect("blob should exist"),
-            data
+            server.rows().await,
+            [(hash(data), "text/plain".to_owned(), 13)]
         );
-        assert_eq!(
-            std::fs::read_dir(storage.path())
-                .expect("storage should exist")
-                .count(),
-            1
-        );
-        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files WHERE hash_filename = ?")
-            .bind(&hash)
-            .fetch_one(sqlite_pool(&state.db).expect("test database should be SQLite"))
-            .await
-            .expect("metadata query should succeed");
-        assert_eq!(rows, 1);
-        let row: (String, i64) =
-            sqlx::query_as("SELECT mimetype, file_size_bytes FROM files WHERE hash_filename = ?")
-                .bind(&hash)
-                .fetch_one(sqlite_pool(&state.db).expect("test database should be SQLite"))
-                .await
-                .expect("metadata should exist");
-        assert_eq!(row, ("text/plain".to_owned(), data.len() as i64));
     }
 
-    #[tokio::test]
+    #[compio::test]
     async fn accepts_existing_destination_that_does_not_match_its_hash() {
-        let storage = TempDir::new().expect("temporary storage should be created");
-        let state = test_state(&storage, 1024).await;
+        let server = TestServer::new(1024).await;
         let data = b"occupied destination";
-        let hash = hex::encode(sha2::Sha256::digest(data));
-        std::fs::create_dir(storage.path().join(&hash)).expect("destination should be occupied");
-        let body = file_part("file", "", "occupied destination");
+        let destination = server.storage.path().join(hash(data));
+        std::fs::create_dir(&destination).expect("destination should be occupied");
 
-        let (status, Json(url)) = download(State(state.clone()), multipart(&body).await)
-            .await
-            .expect("occupied destination should be treated as an existing upload");
+        let (status, body) = server.upload(file_part("file", "", data)).await;
+
         assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(url, format!("http://localhost/{hash}"));
-        assert!(storage.path().join(&hash).is_dir());
-        assert_eq!(
-            std::fs::read_dir(storage.path())
-                .expect("storage should exist")
-                .count(),
-            1
-        );
-        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files")
-            .fetch_one(sqlite_pool(&state.db).expect("test database should be SQLite"))
-            .await
-            .expect("metadata query should succeed");
-        assert_eq!(rows, 1);
+        assert_eq!(body, url(data));
+        assert!(destination.is_dir());
+        assert_eq!(server.stored_files(), 1);
+        assert_eq!(server.rows().await.len(), 1);
     }
 
-    #[tokio::test]
+    #[compio::test]
     async fn rejects_upload_when_storage_path_is_not_a_directory() {
         let storage = TempDir::new().expect("temporary storage should be created");
-        let storage_path = storage.path().join("storage-file");
-        std::fs::write(&storage_path, b"not a directory")
+        let path = storage.path().join("storage-file");
+        std::fs::write(&path, b"not a directory")
             .expect("storage path placeholder should be created");
-        let mut state = test_state(&storage, 1024).await;
-        state.config.storage_path = storage_path.to_string_lossy().into_owned();
-        let body = file_part("file", "", "upload");
+        let server = TestServer::with_storage_path(storage, path, 1024).await;
 
-        let response = download(State(state.clone()), multipart(&body).await)
-            .await
-            .expect_err("unusable storage path should fail")
-            .into_response();
-        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files")
-            .fetch_one(sqlite_pool(&state.db).expect("test database should be SQLite"))
-            .await
-            .expect("metadata query should succeed");
-        assert_eq!(rows, 0);
+        let (status, body) = server.upload(file_part("file", "", b"upload")).await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        // the real error only goes to the logs
+        assert_eq!(body, "internal server error");
+        assert_eq!(server.rows().await, []);
     }
 
-    #[tokio::test]
+    #[compio::test]
     async fn accepts_empty_file_and_records_zero_bytes() {
-        let storage = TempDir::new().expect("temporary storage should be created");
-        let state = test_state(&storage, 0).await;
-        let body = file_part("file", "; filename=\"empty.bin\"", "");
-        let result = download(State(state.clone()), multipart(&body).await).await;
-        assert!(result.is_ok(), "empty files are within a zero-byte limit");
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files WHERE file_size_bytes = 0")
-            .fetch_one(sqlite_pool(&state.db).expect("test database should be SQLite"))
-            .await
-            .expect("metadata query should succeed");
-        assert_eq!(count, 1);
-    }
+        let server = TestServer::new(0).await;
 
-    #[tokio::test]
-    async fn accepts_file_exactly_at_configured_limit() {
-        let storage = TempDir::new().expect("temporary storage should be created");
-        let state = test_state(&storage, 4).await;
-        let body = file_part("file", "", "four");
+        let (status, _) = server
+            .upload(file_part("file", "; filename=\"empty.bin\"", b""))
+            .await;
 
-        let (status, Json(url)) = download(State(state.clone()), multipart(&body).await)
-            .await
-            .expect("file at the configured payload limit should succeed");
         assert_eq!(status, StatusCode::CREATED);
-        let hash = hex::encode(sha2::Sha256::digest(b"four"));
-        assert_eq!(url, format!("http://localhost/{hash}"));
-        assert_eq!(
-            std::fs::read(storage.path().join(&hash)).expect("blob should exist"),
-            b"four"
-        );
-        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files")
-            .fetch_one(sqlite_pool(&state.db).expect("test database should be SQLite"))
-            .await
-            .expect("metadata query should succeed");
-        assert_eq!(rows, 1);
+        assert_eq!(server.read(&hash(b"")), b"");
+        assert_eq!(server.rows().await[0].2, 0);
     }
 
-    #[tokio::test]
+    #[compio::test]
+    async fn accepts_file_exactly_at_configured_limit() {
+        let server = TestServer::new(4).await;
+
+        let (status, body) = server.upload(file_part("file", "", b"four")).await;
+
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(body, url(b"four"));
+        assert_eq!(server.read(&hash(b"four")), b"four");
+        assert_eq!(server.rows().await.len(), 1);
+    }
+
+    #[compio::test]
     async fn rejects_file_larger_than_limit_without_persisting_it() {
-        let storage = TempDir::new().expect("temporary storage should be created");
-        let state = test_state(&storage, 3).await;
-        let body = file_part("file", "", "four");
-        let response = download(State(state.clone()), multipart(&body).await)
-            .await
-            .expect_err("oversized upload should fail")
-            .into_response();
-        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(
-            std::fs::read_dir(storage.path())
-                .expect("storage should exist")
-                .count(),
-            0
-        );
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files")
-            .fetch_one(sqlite_pool(&state.db).expect("test database should be SQLite"))
-            .await
-            .expect("metadata query should succeed");
-        assert_eq!(count, 0);
+        for size in [4, 4096] {
+            let server = TestServer::new(3).await;
+            let (status, _) = server
+                .upload(file_part("file", "", &vec![b'x'; size]))
+                .await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{size} bytes");
+            server.assert_nothing_stored().await;
+        }
     }
 
-    #[tokio::test]
+    #[compio::test]
     async fn rejects_first_field_that_is_not_named_file() {
-        let storage = TempDir::new().expect("temporary storage should be created");
-        let state = test_state(&storage, 100).await;
-        let body = file_part("other", "", "data");
-        let response = download(State(state.clone()), multipart(&body).await)
-            .await
-            .expect_err("wrong field should fail")
-            .into_response();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(
-            std::fs::read_dir(storage.path())
-                .expect("storage should exist")
-                .count(),
-            0
-        );
+        let server = TestServer::new(100).await;
+        let (status, _) = server.upload(file_part("other", "", b"data")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        server.assert_nothing_stored().await;
     }
 
-    #[tokio::test]
+    #[compio::test]
     async fn rejects_multipart_body_without_file_field() {
-        let storage = TempDir::new().expect("temporary storage should be created");
-        let state = test_state(&storage, 100).await;
-        let response = download(State(state.clone()), multipart("--boundary--\r\n").await)
-            .await
-            .expect_err("missing file field should fail")
-            .into_response();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let server = TestServer::new(100).await;
+        let (status, _) = server.upload("--boundary--\r\n").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        server.assert_nothing_stored().await;
+    }
 
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files")
-            .fetch_one(sqlite_pool(&state.db).expect("test database should be SQLite"))
-            .await
-            .expect("metadata query should succeed");
-        assert_eq!(count, 0);
-        assert_eq!(
-            std::fs::read_dir(storage.path())
-                .expect("storage should exist")
-                .count(),
-            0
-        );
+    #[compio::test]
+    async fn rejects_upload_that_is_cut_short() {
+        let server = TestServer::new(1024).await;
+        let mut body = file_part("file", "", b"partial data");
+        body.truncate(body.len() - "\r\n--boundary--\r\n".len());
+
+        let (status, _) = server.upload(body).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        server.assert_nothing_stored().await;
+    }
+
+    #[compio::test]
+    async fn picks_mime_type_from_contents_then_header_then_filename() {
+        let png = b"\x89PNG\r\n\x1a\n rest of the image";
+        for (headers, data, expected) in [
+            (
+                "; filename=\"a.txt\"\r\nContent-Type: text/plain",
+                &png[..],
+                "image/png",
+            ),
+            (
+                "; filename=\"a.txt\"\r\nContent-Type: text/html",
+                b"text",
+                "text/html",
+            ),
+            (
+                "; filename=\"a.txt\"\r\nContent-Type: application/octet-stream",
+                b"text",
+                "text/plain",
+            ),
+            ("", b"text", "application/octet-stream"),
+        ] {
+            let server = TestServer::new(1024).await;
+            let (status, _) = server.upload(file_part("file", headers, data)).await;
+            assert_eq!(status, StatusCode::CREATED);
+            assert_eq!(server.rows().await[0].1, expected);
+        }
     }
 }
-*/
