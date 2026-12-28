@@ -83,8 +83,18 @@ pub async fn load_config() -> Result<Config, Box<dyn std::error::Error>> {
 pub async fn load_config_from(
     path: impl AsRef<Path>,
 ) -> Result<Config, Box<dyn std::error::Error>> {
-    let bytes = compio::fs::read(path.as_ref()).await?;
-    Ok(toml::from_str(std::str::from_utf8(&bytes)?)?)
+    let path = path.as_ref();
+    let bytes = compio::fs::read(path)
+        .await
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let config = toml::from_str(std::str::from_utf8(&bytes)?).map_err(|error| {
+        format!(
+            "bad config in {}\n{}",
+            path.display(),
+            error.to_string().trim_end()
+        )
+    })?;
+    Ok(config)
 }
 
 /// Ensures the storage directory exists.
@@ -108,5 +118,34 @@ pub fn resolve_storage_file(storage_path: &Path, key: &str) -> Option<PathBuf> {
     match (components.next(), components.next()) {
         (Some(Component::Normal(_)), None) => Some(storage_path.join(key)),
         _ => None,
+    }
+}
+
+#[allow(clippy::expect_used)]
+#[cfg(test)]
+mod tests {
+    use super::load_config_from;
+    use tempfile::TempDir;
+
+    #[compio::test]
+    async fn config_errors_say_what_is_wrong_and_where() {
+        let directory = TempDir::new().expect("temporary directory should be created");
+        let path = directory.path().join("spool.toml");
+
+        let error = load_config_from(&path)
+            .await
+            .expect_err("missing config should fail")
+            .to_string();
+        assert!(error.contains("cannot read"));
+        assert!(error.contains("spool.toml"));
+
+        std::fs::write(&path, "[logging]\noutput = \"ysakjsd\"\n")
+            .expect("config should be written");
+        let error = load_config_from(&path)
+            .await
+            .expect_err("bad value should fail")
+            .to_string();
+        assert!(error.contains("line 2"), "{error}");
+        assert!(error.contains("unknown variant `ysakjsd`"), "{error}");
     }
 }
