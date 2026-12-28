@@ -15,7 +15,7 @@ use tako::{
     responder::Responder,
 };
 
-use crate::{SpoolState, types::ErrorStatus};
+use crate::{SpoolState, error::Error};
 
 /// The range to send, or `None` to send the whole file.
 fn requested_range(headers: &http::HeaderMap, etag: &str) -> Option<RangeSpec> {
@@ -36,7 +36,7 @@ pub async fn serve(
     State(state): State<SpoolState>,
     Path(file_hash): Path<String>,
     HeaderMap(headers): HeaderMap,
-) -> Result<impl Responder, ErrorStatus> {
+) -> Result<impl Responder, Error> {
     tracing::debug!("Request handler reached");
     if file_hash.len() != 64 || !file_hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err((StatusCode::BAD_REQUEST, "Invalid hash").into());

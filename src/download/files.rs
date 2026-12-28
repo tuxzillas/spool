@@ -12,14 +12,14 @@ use tako::{
 };
 
 use crate::SpoolState;
-use crate::types::ErrorStatus;
+use crate::error::Error;
 
 use super::preamble::limit_preamble;
 
 const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Fails if the client stops sending for too long.
-async fn read_or_timeout<T>(read: impl Future<Output = T>) -> Result<T, ErrorStatus> {
+async fn read_or_timeout<T>(read: impl Future<Output = T>) -> Result<T, Error> {
     // compio timers aren't Send but handlers have to be
     SendWrapper::new(timeout(UPLOAD_IDLE_TIMEOUT, read))
         .await
@@ -28,7 +28,7 @@ async fn read_or_timeout<T>(read: impl Future<Output = T>) -> Result<T, ErrorSta
 
 // duckie why in the NAME of our holy lord did you not rewrite the tests
 
-pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), ErrorStatus> {
+pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Error> {
     let State(state) = State::<SpoolState>::from_request(&mut req)
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "missing server state"))?;

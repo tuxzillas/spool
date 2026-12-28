@@ -7,8 +7,8 @@ use tako::{CompioServer, ServerConfig, extractors::multipart::MultipartConfig, r
 use spool::{SpoolState, init_logging, load_config, load_env};
 
 mod download;
+mod error;
 mod serve;
-mod types;
 
 // Multipart boundaries and headers are part of the HTTP body, not the file payload.
 // Keep them bounded while leaving enough room for normal multipart framing.
