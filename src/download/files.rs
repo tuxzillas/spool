@@ -92,6 +92,15 @@ pub async fn download(mut req: Request) -> Result<(StatusCode, Json<String>), Er
         hasher.update(&chunk);
         file.write_all(&chunk)?;
     }
+    drop(field);
+
+    if read_or_timeout(multipart.next_field())
+        .await?
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid multipart body"))?
+        .is_some()
+    {
+        return Err((StatusCode::BAD_REQUEST, "too many multipart fields").into());
+    }
 
     let mimetype = sniffed
         .or(content_type)
@@ -406,6 +415,26 @@ mod tests {
 
         assert_eq!(status, StatusCode::BAD_REQUEST);
         server.assert_nothing_stored().await;
+    }
+
+    #[compio::test]
+    async fn malformed_multipart_cases_do_not_persist_partial_uploads() {
+        let cases = [
+            b"--boundary\r\n\r\nbody\r\n--boundary--\r\n".to_vec(),
+            b"--boundary\r\nContent-Disposition: invalid\r\n\r\nbody\r\n--boundary--\r\n".to_vec(),
+            b"--boundary\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nbody\r\n--wrong--\r\n".to_vec(),
+            b"--boundary\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nbody\r\n--boundary\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nsecond\r\n--boundary--\r\n".to_vec(),
+        ];
+
+        for (index, body) in cases.into_iter().enumerate() {
+            let server = TestServer::new(1024).await;
+            let (status, _) = server.upload(body).await;
+            assert!(
+                !status.is_success(),
+                "malformed body {index} unexpectedly passed"
+            );
+            server.assert_nothing_stored().await;
+        }
     }
 
     #[compio::test]
