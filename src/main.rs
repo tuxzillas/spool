@@ -1,6 +1,7 @@
 // Copyright 2026 Tuxzilla (https://tuxzilla.com)
 // SPDX-License-Identifier: Apache-2.0
 
+use std::process::ExitCode;
 use tako::{CompioServer, ServerConfig, extractors::multipart::MultipartConfig, router::Router};
 
 use spool::{SpoolState, init_logging, load_config, load_env};
@@ -17,8 +18,20 @@ fn upload_body_limit(max_file_size_bytes: u64) -> u64 {
     max_file_size_bytes.saturating_add(MULTIPART_OVERHEAD_LIMIT_BYTES)
 }
 
+// returning the error from main would print its Debug output
+#[allow(clippy::print_stderr)]
 #[compio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     load_env()?;
 
     let config = load_config().await?;
@@ -27,7 +40,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("Starting spool server...");
 
-    let database_url = std::env::var("DATABASE_URL")?;
+    let database_url = std::env::var("DATABASE_URL")
+        .map_err(|error| format!("cannot read DATABASE_URL: {error}"))?;
 
     let db = spool::connect_db(&database_url, &config.database).await?;
 
@@ -52,7 +66,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     router.get("/{file_hash}", serve::files::serve);
     router.post("/upload", download::files::download);
 
-    tracing::info!("Spool listening on {}", state.config.server.address);
+    let address = &state.config.server.address;
+    let listener = compio::net::TcpListener::bind(address)
+        .await
+        .map_err(|error| format!("cannot listen on {address}: {error}"))?;
+
+    tracing::info!("Spool listening on {address}");
 
     let server = CompioServer::builder()
         .config(ServerConfig {
@@ -60,10 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..ServerConfig::default()
         })
         .try_build()?
-        .try_spawn_http(
-            compio::net::TcpListener::bind(&state.config.server.address).await?,
-            router,
-        );
+        .try_spawn_http(listener, router);
 
     #[allow(clippy::expect_used)]
     server.expect("it's over dude").shutdown_on_signal().await?;
