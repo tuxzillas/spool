@@ -2,7 +2,8 @@
 name = "spool-sqlite"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [dependencies]
-sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "macros", "migrate"] }
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+compio = { version = "0.19.2", features = ["macros", "fs", "io"] }
+complite = { path = "../complite" }

@@ -1,54 +1,60 @@
 # spool
 
-A small Rust file-upload and serving service. Uploaded files are stored under their SHA-256 hash, with file metadata kept in SQLite. Files can then be retrieved by hash.
+`spool` is a simple HTTP file upload and download service. 
 
-## Requirements
+## Features
 
-- Rust (edition 2024)
-- A writable storage directory
+- Deduplicated file uploads.
+- Content-addressed storage using SHA-256 filenames.
+- SQLite metadata storage.
+- Streaming downloads with byte-range support, ETags, and conditional requests.
 
-## Configuration
+## Planned features
 
-At startup, `spool` reads `spool.toml` from the current working directory. Configure the bind address and add a proper storage path there:
+- CORS, Authentication, and user management
+- PostgreSQL support
+- Metadata caching
 
-```toml
-address = "0.0.0.0:3000"
-max_file_size_bytes = 1073741824
-storage_path = "/path/to/spool-storage/"
+## Quick Start:
+to upload a file, use the following command:
+```sh
+curl -X POST http://localhost:3000/upload \
+  -F "file=@./really-cool.png"
 ```
 
-Create the storage directory before starting the service. The SQLite database (`spool.db`) is created in the working directory and migrations are applied at startup. The default database backend is SQLite.
+to download a file, use the following command:
+```sh
+curl http://localhost:3000/<file_hash> --output downloaded-file
+```
+(or use a browser)
 
-## Run
+Check out the [full quick guide](docs/getting-started.md) for details on setting up `spool`.
 
-From the project directory:
+## Running Spool
+
+Then start the server from the directory containing `spool.toml` and `.env`:
 
 ```sh
 cargo run
 ```
 
-(Or `cargo build --release` and run the binary directly.)
-
-The server listens on the configured address (port `3000` by default).
-
-## HTTP endpoints
-
-- `GET /` — basic service greeting.
-- `POST /upload` — upload multipart form data. A successful upload returns `201 Created`. The stored file is addressed by its SHA-256 hash.
-- `GET /{file_hash}` — retrieve a file by its 64-character SHA-256 hash.
-
-Uploaded files are served with their recorded `Content-Type`, `X-Content-Type-Options: nosniff`, and `Content-Disposition: attachment`. Browsers should download these responses rather than render them as pages. A page hosted elsewhere can still embed supported image files from spool, though directly visiting an image URL also prompts a download.
-
-Uploads are untrusted content. Before exposing spool publicly, serve it from a separate origin that does not share cookies or other credentials with any trusted application. The response headers reduce browser interpretation risks, but deployment should preserve this origin boundary; authentication, quotas, and rate limiting are not implemented.
-
-Example download:
+For an optimized build:
 
 ```sh
-curl http://localhost:3000/<file_hash> --output downloaded-file
+cargo build --release
+./target/release/spool
 ```
 
-## Notes
+The server listens on the address configured in `spool.toml`.
 
-This project is under development. The schema includes user and API-key tables, but the current HTTP endpoints do not implement authentication or per-user upload management. Review upload size handling and the storage path configuration before exposing the service to untrusted clients.
+Container support is not currently included.
 
-yes, it will be containerized in the future.
+## Deployment 
+
+don't even try yet. We are NOT production ready.
+
+## License
+
+`spool` is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution notices.
+
+Note: the bundled `crates/complite` and `crates/tempiofile` crates are licensed under the MIT License (see `crates/complite/Cargo.toml` and `crates/tempiofile/Cargo.toml`).

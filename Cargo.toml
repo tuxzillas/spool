@@ -2,35 +2,40 @@
 name = "spool"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [dependencies]
-axum = { version = "0.8.9", features = [ "multipart" ] }
 bytes = "1.12.1"
 hex = "0.4.3"
 infer = "0.22.0"
 sha2 = "0.11.0"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-tokio = { version = "1.53.1", features = ["fs", "macros", "net", "rt-multi-thread", "sync"] }
-tokio-util = { version = "0.7", features = ["io"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "macros", "migrate"] }
 spool-sqlite = { path = "crates/spool-sqlite" }
 spool-core = { path = "crates/spool-core" }
+complite = { path = "crates/complite" }
 serde = "1.0.229"
 toml = "1.1.8"
 tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 mime_guess = "2.0.5"
-tower-http = { version = "0.7.1", features = ["trace"] }
 dotenvy = "0.15.7"
+tako-rs = { version = "2.7.1", features = ["multipart", "compio", "file-stream"] }
+http = "1.6.0"
+http-body = "1.1.0"
+multer = "3.1.0"
+socket2 = "0.6.7"
+send_wrapper = { version = "0.6.0", features = ["futures"] }
+# polling is the fallback when io_uring is blocked, like it is in docker (by default)
+compio = { version = "0.19.2", features = ["macros", "fs", "net", "io", "time", "polling"] }
+anyhow = "1.0"
 
 [workspace]
 resolver = "3"
 members = [
   "crates/spool-core",
-  "crates/spool-postgres",
-  "crates/spool-sqlite"
-]
+  "crates/spool-sqlite",
+  "crates/complite", "crates/tempiofile",]
 
 [profile.release]
 lto = true
